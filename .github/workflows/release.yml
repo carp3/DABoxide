@@ -1,5 +1,6 @@
-# Builds the downloads. A version tag (v1.2.3) also puts them into a draft release, which
-# is then published by hand. Changes to the packaging are built and tried out as well.
+# Builds the downloads. A version tag (v1.2.3) also publishes them, once every system has built
+# and tried them. A test version (v1.2.3-rc1) becomes a draft, which is published by hand.
+# Changes to the packaging are built and tried out as well.
 name: Packages
 on:
   push:
@@ -142,7 +143,7 @@ jobs:
         with: { name: package-windows, path: dist/*, if-no-files-found: error }
 
   release:
-    name: Draft release
+    name: Release
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [linux, macos, windows]
     runs-on: ubuntu-24.04
@@ -152,7 +153,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with: { pattern: package-*, path: dist, merge-multiple: true }
-      - name: Create the draft
+      - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -164,8 +165,8 @@ jobs:
           git archive --prefix="DABoxide-$version/" -o "dist/DABoxide-$version-source.tar.gz" HEAD
           (cd dist && sha256sum -- * >SHA256SUMS.txt)
           options=()
-          [[ $GITHUB_REF_NAME == *-* ]] && options+=(--prerelease)
+          [[ $GITHUB_REF_NAME == *-* ]] && options+=(--draft --prerelease)
           # The notes are the message of the tag, which the checkout does not bring along.
           git fetch --force origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
-          gh release create "$GITHUB_REF_NAME" dist/* --draft --verify-tag --notes-from-tag \
+          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --notes-from-tag \
             --title "DABoxide ${GITHUB_REF_NAME#v}" "${options[@]}"
