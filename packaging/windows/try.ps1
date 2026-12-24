@@ -28,8 +28,7 @@ $folder = "$env:LOCALAPPDATA\Programs\DABoxide"
 $menu = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\DABoxide.lnk"
 if (-not (Test-Path $menu)) { Fail 'the start menu has no entry' }
 $app = Try-App "$folder\DABoxide.exe" "$work\installed.txt"
-$version = (Get-Item "$folder\DABoxide.exe").VersionInfo.ProductName
-if ($version -ne 'DABoxide') { Fail 'the program has no name' }
+if ((Get-Item "$folder\DABoxide.exe").VersionInfo.ProductName -ne 'DABoxide') { Fail 'the program has no name' }
 & "$folder\daboxide-cli.exe" --version
 if ($LASTEXITCODE) { Fail 'the command line version does not start' }
 & "$folder\daboxide-usb.exe" list
