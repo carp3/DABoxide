@@ -15,9 +15,9 @@ use std::time::{Duration, Instant};
 const BYTES_PER_SECOND: usize = 2 * SAMPLE_RATE as usize;
 /// Blocks waiting to be decoded before new ones are dropped, about two seconds.
 const BACKLOG: usize = 128;
-/// How long to wait for a network receiver. After somebody else stopped listening,
-/// `rtl_tcp` needs five seconds before it answers the next one.
-const PATIENCE: Duration = Duration::from_secs(8);
+/// How long to wait for a network receiver. It only serves one listener. DABoxide on another
+/// computer lets go of it eight seconds after stopping, and then `rtl_tcp` needs five more.
+const PATIENCE: Duration = Duration::from_secs(20);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SourceEvent {
@@ -66,7 +66,7 @@ enum Control {
         input: Option<ChildStdin>,
     },
     Network {
-        stream: TcpStream,
+        link: Arc<Mutex<Link>>,
         skip: Arc<AtomicUsize>,
         tuned: Arc<AtomicU32>,
         gain: Arc<Mutex<Option<i32>>>,
@@ -75,6 +75,25 @@ enum Control {
         stop: Arc<AtomicBool>,
         hz: Arc<AtomicU32>,
     },
+}
+
+/// The connection to a network receiver, and what it shall do once it answers.
+#[derive(Default)]
+struct Link {
+    stream: Option<TcpStream>,
+    ready: bool,
+    closed: bool,
+    hz: Option<u32>,
+    gain: Option<i32>,
+}
+
+impl Link {
+    fn send(&self, command: u8, value: u32) {
+        // A failure shows up as the end of the samples.
+        if let Some(stream) = self.stream.as_ref().filter(|_| self.ready) {
+            let _ = send(stream, command, value);
+        }
+    }
 }
 
 impl Source {
@@ -112,41 +131,33 @@ impl Source {
         })
     }
 
-    /// Connects to an `rtl_tcp` server.
+    /// Connects to an `rtl_tcp` server. This may take a while, so it happens in the background.
     pub fn network(address: &str, backlog: Backlog, emit: Emit) -> io::Result<Self> {
         let address = if address.contains(':') {
             address.into()
         } else {
             format!("{address}:1234")
         };
-        let mut stream = connect(address.to_socket_addrs()?.collect())?;
-        stream.set_nodelay(true)?;
-        stream.set_read_timeout(Some(PATIENCE))?;
-        let mut head = [0; 12];
-        stream.read_exact(&mut head)?;
-        stream.set_read_timeout(Some(Duration::from_secs(4)))?;
-        if &head[..4] != b"RTL0" {
-            return Err(io::ErrorKind::InvalidData.into());
-        }
-        let kind = u32::from_be_bytes([head[4], head[5], head[6], head[7]]);
-        let (tuner, gains) = network_tuner(kind);
-        emit(SourceEvent::Ready {
-            tuner: tuner.into(),
-            name: address,
-            gains: gains.to_vec(),
-        });
-        send(&stream, 2, SAMPLE_RATE)?;
-        send(&stream, 3, 1)?;
-
+        let link = Arc::new(Mutex::new(Link::default()));
         let skip = Arc::new(AtomicUsize::new(0));
         let tuned = Arc::new(AtomicU32::new(0));
         let gain = Arc::new(Mutex::new(None));
-        let mut input = stream.try_clone()?;
-        let shared = (skip.clone(), tuned.clone(), gain.clone());
+        let shared = (link.clone(), skip.clone(), tuned.clone(), gain.clone());
         thread::Builder::new()
             .name("receiver".into())
             .spawn(move || {
-                let (skip, tuned, gain) = shared;
+                let (link, skip, tuned, gain) = shared;
+                let Ok((mut input, kind)) = greet(&address, &link) else {
+                    emit(SourceEvent::Failed(Problem::NetworkReceiver));
+                    return;
+                };
+                skip.store(BYTES_PER_SECOND / 2, Ordering::Relaxed);
+                let (tuner, gains) = network_tuner(kind);
+                emit(SourceEvent::Ready {
+                    tuner: tuner.into(),
+                    name: address,
+                    gains: gains.to_vec(),
+                });
                 let mut block = vec![0; 65_536];
                 while input.read_exact(&mut block).is_ok() {
                     // The server does not say when a command took effect, so ignore what
@@ -172,7 +183,7 @@ impl Source {
             })?;
         Ok(Self {
             control: Control::Network {
-                stream,
+                link,
                 skip,
                 tuned,
                 gain,
@@ -243,12 +254,12 @@ impl Source {
         match &mut self.control {
             Control::Usb { input, .. } => tell(input, &format!("freq {frequency}\n")),
             Control::Network {
-                stream,
-                skip,
-                tuned,
-                ..
+                link, skip, tuned, ..
             } => {
-                let _ = send(stream, 1, frequency);
+                if let Ok(mut link) = link.lock() {
+                    link.hz = Some(frequency);
+                    link.send(1, frequency);
+                }
                 tuned.store(frequency, Ordering::Relaxed);
                 skip.store(BYTES_PER_SECOND / 2, Ordering::Relaxed);
             }
@@ -261,9 +272,12 @@ impl Source {
         match &mut self.control {
             Control::Usb { input, .. } => tell(input, &format!("gain {value}\n")),
             Control::Network {
-                stream, skip, gain, ..
+                link, skip, gain, ..
             } => {
-                let _ = send(stream, 4, value as u32);
+                if let Ok(mut link) = link.lock() {
+                    link.gain = Some(value);
+                    link.send(4, value as u32);
+                }
                 if let Ok(mut g) = gain.lock() {
                     *g = Some(value);
                 }
@@ -289,21 +303,68 @@ impl Drop for Source {
                 let _ = child.kill();
                 let _ = child.wait();
             }
-            Control::Network { stream, .. } => {
-                let _ = stream.shutdown(Shutdown::Both);
+            Control::Network { link, .. } => {
+                if let Ok(mut link) = link.lock() {
+                    link.closed = true;
+                    if let Some(stream) = &link.stream {
+                        let _ = stream.shutdown(Shutdown::Both);
+                    }
+                }
             }
             Control::Files { stop, .. } => stop.store(true, Ordering::Relaxed),
         }
     }
 }
 
+/// Waits until the server says hello, then passes on what has been wished for meanwhile.
+/// Returns the connection and the kind of tuner.
+fn greet(address: &str, link: &Mutex<Link>) -> io::Result<(TcpStream, u32)> {
+    let end = Instant::now() + PATIENCE;
+    let gone = || io::Error::from(io::ErrorKind::ConnectionAborted);
+    let mut stream = connect(address.to_socket_addrs()?.collect(), end)?;
+    stream.set_nodelay(true)?;
+    {
+        let mut link = link.lock().map_err(|_| gone())?;
+        if link.closed {
+            return Err(gone());
+        }
+        link.stream = Some(stream.try_clone()?);
+    }
+    stream.set_read_timeout(Some(remaining(end)?))?;
+    let mut head = [0; 12];
+    stream.read_exact(&mut head)?;
+    if &head[..4] != b"RTL0" {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    stream.set_read_timeout(Some(Duration::from_secs(4)))?;
+    let mut link = link.lock().map_err(|_| gone())?;
+    link.ready = true;
+    link.send(2, SAMPLE_RATE);
+    link.send(3, 1);
+    if let Some(gain) = link.gain {
+        link.send(4, gain as u32);
+    }
+    if let Some(hz) = link.hz {
+        link.send(1, hz);
+    }
+    let kind = u32::from_be_bytes([head[4], head[5], head[6], head[7]]);
+    Ok((stream, kind))
+}
+
+fn remaining(end: Instant) -> io::Result<Duration> {
+    let left = end.saturating_duration_since(Instant::now());
+    (!left.is_zero())
+        .then_some(left)
+        .ok_or_else(|| io::ErrorKind::TimedOut.into())
+}
+
 /// A name such as `raspberrypi.local` often stands for several addresses, but `rtl_tcp`
 /// usually answers only on the IPv4 one. So that comes first, then all others.
-fn connect(mut addresses: Vec<SocketAddr>) -> io::Result<TcpStream> {
+fn connect(mut addresses: Vec<SocketAddr>, end: Instant) -> io::Result<TcpStream> {
     addresses.sort_by_key(|a| !a.is_ipv4());
     let mut result = Err(io::ErrorKind::NotFound.into());
     for address in addresses {
-        result = TcpStream::connect_timeout(&address, PATIENCE);
+        result = TcpStream::connect_timeout(&address, remaining(end)?);
         if result.is_ok() {
             break;
         }
@@ -488,10 +549,11 @@ mod tests {
         let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let right = server.local_addr().unwrap();
         let closed = |ip: &str| SocketAddr::new(ip.parse().unwrap(), 1);
-        let stream = connect(vec![closed("::1"), closed("127.0.0.1"), right]).unwrap();
+        let end = Instant::now() + PATIENCE;
+        let stream = connect(vec![closed("::1"), closed("127.0.0.1"), right], end).unwrap();
         assert_eq!(stream.peer_addr().unwrap(), right);
-        assert!(connect(vec![closed("::1")]).is_err());
-        assert!(connect(Vec::new()).is_err());
+        assert!(connect(vec![closed("::1")], end).is_err());
+        assert!(connect(Vec::new(), end).is_err());
     }
 
     #[test]

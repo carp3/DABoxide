@@ -232,6 +232,8 @@ struct Radio {
     source: Option<Source>,
     /// Tells events of the current source from those of an earlier one.
     generation: u64,
+    /// A network receiver was asked, but has not answered yet.
+    awaited: bool,
     backlog: Backlog,
     watcher: Option<Watcher>,
     gains: Vec<i32>,
@@ -287,6 +289,7 @@ impl Radio {
             pictures,
             source: None,
             generation: 0,
+            awaited: false,
             backlog: Backlog::default(),
             watcher: None,
             gains: Vec::new(),
@@ -746,6 +749,8 @@ impl Radio {
         match opened {
             Ok(source) => {
                 self.source = Some(source);
+                self.awaited = self.options.files.is_none()
+                    && matches!(self.state.preferences.receiver, ReceiverChoice::Network(_));
                 true
             }
             Err(problem) => {
@@ -757,6 +762,7 @@ impl Radio {
 
     fn close_source(&mut self) {
         self.source = None;
+        self.awaited = false;
         self.generation += 1;
         self.channel = None;
         self.tuned = false;
@@ -845,6 +851,9 @@ impl Radio {
                 self.state.receiver.name = name;
                 self.gains = gains;
                 self.changed = true;
+                if std::mem::take(&mut self.awaited) {
+                    self.heard = Instant::now();
+                }
                 if self.state.signal.gain.is_none()
                     && let Some(gain) = gain::starting_point(&self.gains)
                     && let Some(source) = &mut self.source
@@ -1076,7 +1085,7 @@ impl Radio {
             .state
             .problem
             .is_some_and(|p| p != Problem::AudioOutput);
-        let phase = if broken || self.heard.elapsed() > PATIENCE {
+        let phase = if broken || !self.awaited && self.heard.elapsed() > PATIENCE {
             Phase::NoSignal
         } else if !self.history.is_empty() && (self.state.in_browser || self.output.is_running()) {
             Phase::Playing

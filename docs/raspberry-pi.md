@@ -94,7 +94,8 @@ Raspberry Pi.
 ## Listening on several devices
 
 **One after the other:** a stick can only serve one computer at a time. Press stop on the first one and
-wait about 15 seconds. Then the next one can play.
+play on the next. It takes about 15 seconds until you hear something, because the Raspberry Pi needs a
+moment to change over.
 
 **At the same time, and on phones:** let one computer use the Raspberry Pi, and the others listen
 through it.
@@ -109,7 +110,8 @@ Everyone hears the same station, because the stick can only receive one at a tim
 
 **DABoxide says “The network receiver does not answer”**
 
-- Is another computer listening? Stop it there, wait 15 seconds, and try again.
+- Is another computer listening? Stop it there, then try again.
+- Is DABoxide at least version 0.1.2? Older versions gave up too early.
 - Is the address still right? Ask for it again with `hostname -I`.
 - Is the receiver running? `systemctl status rtl_tcp` should say `active (running)`. If it does not,
   the last lines tell why. `No supported devices found` means that the stick is not connected

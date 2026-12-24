@@ -1,6 +1,9 @@
 //! Runs the whole radio on artificial signals.
 
-use daboxide_core::{Codec, Command, Engine, Options, Paths, Phase, Problem, Quality, State};
+use daboxide_core::{
+    Codec, Command, Engine, Options, Paths, Phase, Preferences, Problem, Quality, ReceiverChoice,
+    State,
+};
 use daboxide_testgen::Multiplex;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -209,4 +212,73 @@ fn missing_driver_stays_visible() {
 
     std::fs::write(ready, "").unwrap();
     wait(&engine, "the driver", |s| s.problem.is_none());
+}
+
+/// A receiver on another computer that is still busy with somebody else: it takes the
+/// connection, but says hello only later, like `rtl_tcp`.
+fn busy_receiver(samples: Vec<u8>, busy: Duration) -> String {
+    use std::io::{Read, Write};
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = server.local_addr().unwrap().to_string();
+    std::thread::spawn(move || {
+        let (mut stream, _) = server.accept().unwrap();
+        std::thread::sleep(busy);
+        stream.write_all(b"RTL0\0\0\0\x02\0\0\0\x05").unwrap();
+        // It has to be told the frequency, although that was chosen before it answered.
+        let mut command = [0; 5];
+        while command[0] != 1 {
+            stream.read_exact(&mut command).unwrap();
+        }
+        assert_eq!(command[1..], 222_064_000_u32.to_be_bytes());
+        let started = Instant::now();
+        for (i, block) in samples.chunks(65_536).cycle().enumerate() {
+            let due = Duration::from_secs_f64(i as f64 * 65_536.0 / 4_096_000.0);
+            std::thread::sleep(due.saturating_sub(started.elapsed()));
+            if stream.write_all(block).is_err() {
+                return;
+            }
+        }
+    });
+    address
+}
+
+#[test]
+fn waits_for_a_busy_network_receiver() {
+    let setup = Setup::new("network");
+    let engine = setup.engine();
+    engine.send(Command::Scan);
+    wait(&engine, "scan to start", |s| s.phase == Phase::Scanning);
+    let state = wait(&engine, "scan to end", |s| s.phase == Phase::Stopped);
+    let station = state.stations[0].id;
+    engine.shutdown();
+
+    let address = busy_receiver(Multiplex::demo().samples(8.0), Duration::from_secs(6));
+    let engine = Engine::start(Options {
+        paths: Paths {
+            data: setup.dir.join("data"),
+            helper: setup.dir.join("missing"),
+        },
+        sound: false,
+        files: None,
+        fast: false,
+    });
+    engine.send(Command::Preferences(Preferences {
+        receiver: ReceiverChoice::Network(address),
+        ..engine.state().preferences.clone()
+    }));
+    let _sound = engine.listen();
+    engine.send(Command::Play(Some(station)));
+    wait(&engine, "connecting", |s| s.phase == Phase::Connecting);
+
+    // Meanwhile, everything else goes on.
+    let asked = Instant::now();
+    engine.send(Command::Volume(33));
+    wait(&engine, "volume", |s| s.volume == 33);
+    assert!(asked.elapsed() < Duration::from_secs(1));
+    let state = wait(&engine, "sound", |s| {
+        assert_ne!(s.phase, Phase::NoSignal, "gave up too early: {s:?}");
+        s.phase == Phase::Playing
+    });
+    assert_eq!(state.problem, None);
+    assert_eq!(state.receiver.tuner, "FC0012");
 }
