@@ -1,13 +1,23 @@
 # Installs, starts and removes DABoxide, and starts the portable version, like people do.
 param([string]$Version)
 $ErrorActionPreference = 'Stop'
+trap { Fail "$_ $($_.ScriptStackTrace)" }
 Set-Location "$PSScriptRoot/../.."
-function Fail($text) { Write-Output "::error title=Windows::$text"; exit 1 }
+function Fail($text) { Write-Host "::error title=Windows::$($text -replace '\r?\n', ' ')"; exit 1 }
 function Try-App($program, $log) {
     Start-Process $program -RedirectStandardError $log
-    Start-Sleep 10
-    $app = Get-Process DABoxide -ErrorAction SilentlyContinue | Where-Object MainWindowTitle -eq 'DABoxide'
-    if (-not $app) { Fail "$program shows no window: $(Get-Content $log -Raw -ErrorAction SilentlyContinue)" }
+    for ($i = 0; $i -lt 60; $i++) {
+        Start-Sleep -Milliseconds 500
+        $all = Get-Process DABoxide -ErrorAction SilentlyContinue
+        $app = $all | Where-Object MainWindowTitle -eq 'DABoxide'
+        if ($app) { break }
+    }
+    if (-not $app) {
+        $crash = Get-WinEvent -MaxEvents 1 -ErrorAction SilentlyContinue -FilterHashtable @{
+            LogName = 'Application'; ProviderName = 'Application Error'; StartTime = (Get-Date).AddMinutes(-2) }
+        Fail ("$program shows no window. Running: $($all.Path -join ' '). " +
+            "$(Get-Content $log -Raw -ErrorAction SilentlyContinue) $($crash.Message)")
+    }
     $app
 }
 $work = New-Item -ItemType Directory (Join-Path ([IO.Path]::GetTempPath()) "daboxide-try")
