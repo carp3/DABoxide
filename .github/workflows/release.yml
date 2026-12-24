@@ -10,6 +10,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: packages-${{ github.ref }}
   cancel-in-progress: true
@@ -22,20 +23,34 @@ jobs:
     timeout-minutes: 10
     outputs:
       macos: ${{ steps.macos.outputs.needed }}
+      reuse: ${{ steps.macos.outputs.reuse }}
     steps:
       - uses: actions/checkout@v7
         with: { fetch-depth: 0 }
-      # GitHub has few Macs, so only releases and changes to the Mac's packaging use one.
+      # GitHub has few Macs. So a release takes the Mac download from an earlier run, if the app
+      # has not changed since: it is only kept after it was tried. Otherwise, only changes to the
+      # Mac's packaging use a Mac.
       - id: macos
         env:
           BEFORE: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           needed=true
-          if [[ $GITHUB_REF == refs/heads/main && $GITHUB_EVENT_NAME == push ]] &&
+          reuse=
+          if [[ $GITHUB_REF == refs/tags/* ]]; then
+            while read -r run commit; do
+              if git diff --quiet "$commit" HEAD -- . ':!.github' ':!docs' ':!*.md'; then
+                reuse=$run
+                needed=false
+                break
+              fi
+            done < <(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=package-macos&per_page=30" \
+              --jq '.artifacts[] | select(.expired | not) | "\(.workflow_run.id) \(.workflow_run.head_sha)"')
+          elif [[ $GITHUB_EVENT_NAME == push ]] &&
             git diff --quiet "$BEFORE" HEAD -- packaging/macos packaging/icons .github/workflows/release.yml; then
             needed=false
           fi
-          echo "needed=$needed" | tee -a "$GITHUB_OUTPUT"
+          printf 'needed=%s\nreuse=%s\n' "$needed" "$reuse" | tee -a "$GITHUB_OUTPUT"
       - uses: taiki-e/install-action@v2
         with: { tool: cargo-about@0.9.3 }
       - run: mkdir -p target && cargo about generate --locked --fail packaging/licences.hbs -o target/licences.html
@@ -144,15 +159,26 @@ jobs:
 
   release:
     name: Release
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: [linux, macos, windows]
+    needs: [licences, linux, macos, windows]
+    if: >-
+      !cancelled() && startsWith(github.ref, 'refs/tags/v') &&
+      needs.linux.result == 'success' && needs.windows.result == 'success' &&
+      (needs.macos.result == 'success' || needs.licences.outputs.reuse != '')
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      actions: read
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with: { pattern: package-*, path: dist, merge-multiple: true }
+      - if: needs.licences.outputs.reuse != ''
+        uses: actions/download-artifact@v8
+        with:
+          name: package-macos
+          path: dist
+          run-id: ${{ needs.licences.outputs.reuse }}
+          github-token: ${{ github.token }}
       - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -162,6 +188,8 @@ jobs:
           "v$version" | "v$version"-*) ;;
           *) echo "::error::Cargo.toml says $version"; exit 1 ;;
           esac
+          # Nothing may be missing.
+          (cd dist && ls -l -- *-macos.dmg *.AppImage *-setup.exe *-portable.zip)
           git archive --prefix="DABoxide-$version/" -o "dist/DABoxide-$version-source.tar.gz" HEAD
           (cd dist && sha256sum -- * >SHA256SUMS.txt)
           options=()
