@@ -43,7 +43,7 @@ jobs:
 
   macos:
     name: macOS
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 45
     env:
       # Without these secrets, the app is not signed and macOS warns when it is first opened.
