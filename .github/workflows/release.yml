@@ -19,8 +19,22 @@ jobs:
     name: Licences
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    outputs:
+      macos: ${{ steps.macos.outputs.needed }}
     steps:
       - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }
+      # GitHub has few Macs, so only releases and changes to the Mac's packaging use one.
+      - id: macos
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          needed=true
+          if [[ $GITHUB_REF == refs/heads/main && $GITHUB_EVENT_NAME == push ]] &&
+            git diff --quiet "$BEFORE" HEAD -- packaging/macos packaging/icons .github/workflows/release.yml; then
+            needed=false
+          fi
+          echo "needed=$needed" | tee -a "$GITHUB_OUTPUT"
       - uses: taiki-e/install-action@v2
         with: { tool: cargo-about@0.9.3 }
       - run: mkdir -p target && cargo about generate --locked --fail packaging/licences.hbs -o target/licences.html
@@ -56,6 +70,7 @@ jobs:
   macos:
     name: macOS
     needs: licences
+    if: needs.licences.outputs.macos == 'true'
     runs-on: macos-15-intel
     timeout-minutes: 45
     env:
