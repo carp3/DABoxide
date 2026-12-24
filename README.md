@@ -22,11 +22,12 @@ Get the newest version from the [releases page](https://github.com/carp3/DABoxid
 | Mac | `.dmg` | macOS 12 or newer, Intel or Apple silicon |
 | Linux | `.AppImage` | Ubuntu 24.04, Fedora 40, Debian 13 or newer, 64 bit Intel or AMD |
 
-**The first start.** DABoxide is not signed with a paid certificate yet, so your system warns you:
+**The first start.**
 
-- **Windows:** choose *More info*, then *Run anyway*.
-- **Mac:** try to open the app once. Then go to *System Settings → Privacy & Security* and choose
-  *Open Anyway*.
+- **Windows:** DABoxide is not signed with a paid certificate yet, so Windows warns you. Choose
+  *More info*, then *Run anyway*.
+- **Mac:** the app is signed and checked by Apple. macOS only asks if you want to open an app from
+  the internet.
 - **Linux:** allow the file to run as a program in its properties, or with `chmod +x`.
 
 **The stick.** On Windows and Linux, DABoxide offers to set up access to the stick the first time.
