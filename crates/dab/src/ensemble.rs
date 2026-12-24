@@ -199,7 +199,9 @@ impl Ensemble {
                 .map(|(_, &b)| b)
                 .collect();
             let service = self.service(id);
-            service.short_name = charset::clean(&short, charset);
+            // The mask counts bytes, so it can cut a UTF-8 character in half.
+            let short = charset::clean(&short, charset);
+            service.short_name = short.trim_end_matches('\u{FFFD}').into();
             service.name = name;
         }
         Some(())

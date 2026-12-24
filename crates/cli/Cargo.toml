@@ -1,0 +1,18 @@
+[package]
+name = "daboxide-cli"
+description = "DAB+ radio for the command line"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+daboxide-core = { path = "../core" }
+daboxide-i18n = { path = "../i18n" }
+serde_json = "1"
+
+[lints]
+workspace = true

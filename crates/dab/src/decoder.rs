@@ -113,11 +113,12 @@ impl Decoder {
         }
     }
 
-    /// Starts over, after changing channel.
+    /// Starts over, after changing channel. The chosen station stays chosen.
     pub fn reset(&mut self) {
         let demodulator = std::mem::take(&mut self.demodulator);
         *self = Self {
             demodulator,
+            selected: self.selected,
             ..Self::default()
         };
         self.demodulator.reset();

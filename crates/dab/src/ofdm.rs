@@ -285,7 +285,7 @@ impl Demodulator {
         }
         self.refine(&mut soft, &bins, &fix);
         normalise(&mut soft);
-        self.weigh(&mut soft);
+        let snr = self.weigh(&mut soft);
 
         const LAG: usize = 64;
         let tilt: Complex32 = (0..fourth.len() - LAG)
@@ -301,7 +301,7 @@ impl Demodulator {
         Frame {
             soft,
             fibs,
-            snr: self.snr(),
+            snr,
             offset: (lock.shift as f32 + lock.timing.offset) * 1000.0,
             level: level(&self.samples[start..start + SPAN]),
             continuous,
@@ -357,7 +357,8 @@ impl Demodulator {
     }
 
     /// Scales each carrier by how reliable it has been, so faded ones count for less.
-    fn weigh(&mut self, soft: &mut [f32]) {
+    /// Returns the signal to noise ratio of this frame in dB.
+    fn weigh(&mut self, soft: &mut [f32]) -> f32 {
         let mut average = vec![0f32; CARRIERS];
         let mut square = vec![0f32; CARRIERS];
         for half in soft.chunks_exact(CARRIERS) {
@@ -367,6 +368,16 @@ impl Demodulator {
             }
         }
         let scale = 1.0 / (2 * (SYMBOLS - 1)) as f32;
+        average
+            .iter_mut()
+            .chain(&mut square)
+            .for_each(|v| *v *= scale);
+        let signal: f32 = average.iter().map(|a| a * a).sum();
+        let noise: f32 = average
+            .iter()
+            .zip(&square)
+            .map(|(a, s)| (s - a * a).max(0.0))
+            .sum();
         let fresh = self.average.is_empty();
         if fresh {
             self.average.resize(CARRIERS, 0.0);
@@ -374,8 +385,8 @@ impl Demodulator {
         }
         let mix = if fresh { 1.0 } else { 0.3 };
         for n in 0..CARRIERS {
-            self.average[n] += mix * (average[n] * scale - self.average[n]);
-            self.square[n] += mix * (square[n] * scale - self.square[n]);
+            self.average[n] += mix * (average[n] - self.average[n]);
+            self.square[n] += mix * (square[n] - self.square[n]);
         }
         let mut weight: Vec<f32> = (0..CARRIERS)
             .map(|n| self.average[n] / (self.variance(n) + 1e-6))
@@ -387,16 +398,12 @@ impl Demodulator {
         for half in soft.chunks_exact_mut(CARRIERS) {
             half.iter_mut().zip(&weight).for_each(|(z, w)| *z *= w);
         }
+        // Comparing two noisy symbols doubles the noise.
+        10.0 * (2.0 * signal / noise.max(1e-9)).log10()
     }
 
     fn variance(&self, n: usize) -> f32 {
         (self.square[n] - self.average[n] * self.average[n]).max(0.0)
-    }
-
-    fn snr(&self) -> f32 {
-        let signal: f32 = self.average.iter().map(|a| a * a).sum();
-        let noise: f32 = (0..CARRIERS).map(|n| self.variance(n)).sum();
-        10.0 * (2.0 * signal / noise.max(1e-9)).log10()
     }
 }
 

@@ -6,6 +6,7 @@
 //!
 //! ```text
 //! daboxide-usb list
+//! daboxide-usb watch
 //! daboxide-usb stream [--serial S] [--freq HZ] [--gain auto|TENTHS_OF_DB] [--bias-tee]
 //! ```
 //!
@@ -39,14 +40,10 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("list") => {
-            for d in librtlsdr_rs::list_devices() {
-                println!(
-                    "{}\t{}\t{}\t{}",
-                    d.serial, d.name, d.manufacturer, d.product
-                );
-            }
+            print!("{}", list().replace('\x1e', "\n"));
             ExitCode::SUCCESS
         }
+        Some("watch") => watch(),
         Some("stream") => stream(&args[1..]),
         Some("--version") => {
             println!("daboxide-usb {}", env!("CARGO_PKG_VERSION"));
@@ -54,7 +51,7 @@ fn main() -> ExitCode {
         }
         _ => {
             eprintln!(
-                "usage: daboxide-usb list\n       daboxide-usb stream [--serial S] [--freq HZ] \
+                "usage: daboxide-usb list | watch\n       daboxide-usb stream [--serial S] [--freq HZ] \
                  [--gain auto|TENTHS] [--bias-tee]"
             );
             ExitCode::from(2)
@@ -105,6 +102,39 @@ fn stream(args: &[String]) -> ExitCode {
     drop(tx);
     let _ = writer.join();
     code
+}
+
+/// All connected sticks: tab separated fields, each stick ended by a record separator.
+fn list() -> String {
+    librtlsdr_rs::list_devices()
+        .iter()
+        .map(|d| {
+            format!(
+                "{}\t{}\t{}\t{}\x1e",
+                d.serial, d.name, d.manufacturer, d.product
+            )
+        })
+        .collect()
+}
+
+/// Prints the list of sticks on one line now and whenever it changes, until standard
+/// input closes.
+fn watch() -> ExitCode {
+    std::thread::spawn(|| {
+        let _ = io::copy(&mut io::stdin().lock(), &mut io::sink());
+        std::process::exit(0);
+    });
+    let mut last = None;
+    loop {
+        let now = list();
+        if last.as_ref() != Some(&now) {
+            if writeln!(io::stdout(), "{now}").is_err() {
+                return ExitCode::SUCCESS;
+            }
+            last = Some(now);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+    }
 }
 
 fn code_for(e: &RtlSdrError) -> &'static str {
@@ -201,6 +231,11 @@ fn run(args: &[String], tx: &SyncSender<Frame>) -> Result<(), RtlSdrError> {
         }
     }
     stop.store(true, Ordering::Relaxed);
+    // If nobody reads our output any more, the reader may be stuck. Leave anyway.
+    std::thread::spawn(|| {
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        std::process::exit(0);
+    });
     let _ = reader.join();
     Ok(())
 }

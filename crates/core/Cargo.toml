@@ -1,0 +1,25 @@
+[package]
+name = "daboxide-core"
+description = "The radio engine behind every DABoxide interface"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+cpal = "0.18"
+daboxide-dab = { path = "../dab" }
+directories = "6"
+rusty_aac = "2.3"
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = "1"
+symphonia-bundle-mp3 = { version = "0.6", default-features = false, features = ["mp2"] }
+symphonia-core = "0.6"
+
+[dev-dependencies]
+daboxide-testgen = { path = "../testgen" }
+
+[lints]
+workspace = true

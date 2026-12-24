@@ -1,0 +1,913 @@
+//! The radio itself: reacts to commands and samples, and publishes the state.
+
+use crate::audio;
+use crate::gain::{self, Search, Step};
+use crate::output::{Output, RATE};
+use crate::paths::Paths;
+use crate::scan::{self, Scan};
+use crate::source::{Backlog, Device, Source, SourceEvent, Watcher};
+use crate::state::{
+    Image, Phase, Preferences, Problem, Quality, ReceiverChoice, ScanProgress, State,
+};
+use crate::store::{Saved, Store};
+use daboxide_dab::{AudioFrame, Decoder, Event, ImageKind, channels};
+use std::collections::VecDeque;
+use std::path::PathBuf;
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender, channel, sync_channel};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+/// Audio frames used to judge reception, about ten seconds.
+const HISTORY: usize = 250;
+/// How long the receiver stays on after stopping, so that starting again is quick.
+const LINGER: Duration = Duration::from_secs(8);
+/// Without intact audio for this long, playback counts as having no signal.
+const PATIENCE: Duration = Duration::from_secs(4);
+/// Reception this many dB below the best seen makes a new gain search worthwhile.
+const FADED: f32 = 4.0;
+
+/// Something an interface wants done.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Command {
+    /// Plays a station, or the last one again.
+    Play(Option<u32>),
+    Stop,
+    /// Plays or stops.
+    Toggle,
+    Next,
+    Previous,
+    Favourite(u32, bool),
+    /// 0 to 100.
+    Volume(u8),
+    Mute(bool),
+    Scan,
+    CancelScan,
+    Preferences(Preferences),
+    /// Tries again after a problem.
+    Retry,
+}
+
+/// How to run the engine.
+#[derive(Debug, Clone)]
+pub struct Options {
+    pub paths: Paths,
+    /// Play sound on this computer. Off for a pure web server.
+    pub sound: bool,
+    /// Take samples from files instead of a receiver, for development and tests. Set by
+    /// `DABOXIDE_SOURCE`.
+    pub files: Option<PathBuf>,
+    /// Read files faster than real time.
+    pub fast: bool,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            paths: Paths::find(),
+            sound: true,
+            files: std::env::var_os("DABOXIDE_SOURCE").map(PathBuf::from),
+            fast: false,
+        }
+    }
+}
+
+enum Message {
+    Command(Command),
+    Source(u64, SourceEvent),
+    Devices(Vec<Device>),
+    Quit,
+}
+
+type Listener = Box<dyn Fn() + Send + Sync>;
+
+#[derive(Default)]
+struct Shared {
+    state: Mutex<Arc<State>>,
+    listeners: Mutex<Vec<Listener>>,
+    taps: Mutex<Vec<SyncSender<Arc<[f32]>>>>,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Handle to the running radio. Clones refer to the same radio, which stops and saves
+/// its settings when [`Engine::shutdown`] is called or the last handle is dropped.
+#[derive(Clone)]
+pub struct Engine {
+    inner: Arc<Inner>,
+}
+
+struct Inner {
+    sender: Sender<Message>,
+    shared: Arc<Shared>,
+    thread: Mutex<Option<JoinHandle<()>>>,
+}
+
+impl Engine {
+    /// Starts the radio on its own thread. It does not play until told to.
+    #[must_use]
+    pub fn start(options: Options) -> Self {
+        let (sender, receiver) = channel();
+        let shared = Arc::new(Shared::default());
+        let mut radio = Radio::new(options, sender.clone(), shared.clone());
+        radio.publish();
+        let thread = std::thread::Builder::new()
+            .name("radio".into())
+            .spawn(move || radio.run(&receiver))
+            .ok();
+        Self {
+            inner: Arc::new(Inner {
+                sender,
+                shared,
+                thread: Mutex::new(thread),
+            }),
+        }
+    }
+
+    pub fn send(&self, command: Command) {
+        let _ = self.inner.sender.send(Message::Command(command));
+    }
+
+    /// The current state. Cheap, so call it whenever something needs drawing.
+    #[must_use]
+    pub fn state(&self) -> Arc<State> {
+        lock(&self.inner.shared.state).clone()
+    }
+
+    /// Calls `listener` from the radio's thread after every change.
+    pub fn on_change(&self, listener: impl Fn() + Send + Sync + 'static) {
+        lock(&self.inner.shared.listeners).push(Box::new(listener));
+    }
+
+    /// Receives a copy of the sound as interleaved stereo at 48 kHz, regardless of
+    /// volume. A listener that falls behind misses some of it.
+    #[must_use]
+    pub fn listen(&self) -> Receiver<Arc<[f32]>> {
+        let (sender, receiver) = sync_channel(64);
+        lock(&self.inner.shared.taps).push(sender);
+        receiver
+    }
+
+    /// A handle that does not keep the radio running.
+    pub fn downgrade(&self) -> impl Fn() -> Option<Engine> + Send + Sync + 'static {
+        let weak: Weak<Inner> = Arc::downgrade(&self.inner);
+        move || {
+            Some(Engine {
+                inner: weak.upgrade()?,
+            })
+        }
+    }
+
+    /// Releases the receiver and saves the settings before returning.
+    pub fn shutdown(&self) {
+        self.inner.stop();
+    }
+}
+
+impl Inner {
+    fn stop(&self) {
+        let _ = self.sender.send(Message::Quit);
+        if let Some(thread) = lock(&self.thread).take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+impl Drop for Inner {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+struct Radio {
+    options: Options,
+    sender: Sender<Message>,
+    shared: Arc<Shared>,
+    state: State,
+    store: Store,
+    saved: Saved,
+    unsaved: Option<Instant>,
+
+    source: Option<Source>,
+    /// Tells events of the current source from those of an earlier one.
+    generation: u64,
+    backlog: Backlog,
+    watcher: Option<Watcher>,
+    gains: Vec<i32>,
+    channel: Option<&'static str>,
+    /// Samples of the wanted channel are arriving.
+    tuned: bool,
+    idle: Option<Instant>,
+
+    decoder: Decoder,
+    audio: audio::Decoder,
+    output: Output,
+    scan: Option<Scan>,
+    search: Option<Search>,
+    /// The gain was chosen for this channel by a search.
+    searched: bool,
+    best_snr: f32,
+    faded: u32,
+    snr: f32,
+    history: VecDeque<bool>,
+    heard: Instant,
+    changed: bool,
+    published: Instant,
+}
+
+impl Radio {
+    fn new(options: Options, sender: Sender<Message>, shared: Arc<Shared>) -> Self {
+        let (store, saved) = Store::open(&options.paths.data);
+        let state = State {
+            station: saved.station,
+            stations: Arc::new(saved.stations.clone()),
+            favourites: Arc::new(saved.favourites.clone()),
+            logos: Arc::new(store.load_logos()),
+            volume: saved.volume,
+            muted: saved.muted,
+            preferences: saved.preferences.clone(),
+            ..State::default()
+        };
+        let output = Output::new(options.sound);
+        output.set_volume(state.volume, state.muted);
+        Self {
+            options,
+            sender,
+            shared,
+            state,
+            store,
+            saved,
+            unsaved: None,
+            source: None,
+            generation: 0,
+            backlog: Backlog::default(),
+            watcher: None,
+            gains: Vec::new(),
+            channel: None,
+            tuned: false,
+            idle: None,
+            decoder: Decoder::new(),
+            audio: audio::Decoder::default(),
+            output,
+            scan: None,
+            search: None,
+            searched: false,
+            best_snr: 0.0,
+            faded: 0,
+            snr: 0.0,
+            history: VecDeque::new(),
+            heard: Instant::now(),
+            changed: true,
+            published: Instant::now(),
+        }
+    }
+
+    fn run(&mut self, messages: &Receiver<Message>) {
+        self.watch();
+        loop {
+            match messages.recv_timeout(Duration::from_millis(200)) {
+                Ok(Message::Command(command)) => self.command(command),
+                Ok(Message::Source(generation, event)) => {
+                    if let SourceEvent::Samples(_) = event {
+                        self.backlog_done(generation);
+                    }
+                    if generation == self.generation {
+                        self.source_event(event);
+                    }
+                }
+                Ok(Message::Devices(devices)) => self.devices(devices),
+                Ok(Message::Quit) | Err(RecvTimeoutError::Disconnected) => break,
+                Err(RecvTimeoutError::Timeout) => {}
+            }
+            self.tick();
+        }
+        self.close_source();
+        self.watcher = None;
+        self.output.close();
+        self.save();
+    }
+
+    fn backlog_done(&self, generation: u64) {
+        if generation == self.generation {
+            self.backlog.done();
+        }
+    }
+
+    fn tick(&mut self) {
+        if self.idle.is_some_and(|t| t.elapsed() > LINGER) {
+            self.idle = None;
+            self.close_source();
+            self.output.close();
+            self.watch();
+        }
+        if self.state.is_on() {
+            let working = self.output.keep_open();
+            if !working && self.state.problem.is_none() {
+                self.problem(Some(Problem::AudioOutput));
+            } else if working && self.state.problem == Some(Problem::AudioOutput) {
+                self.problem(None);
+            }
+            self.update_phase();
+        }
+        if self
+            .unsaved
+            .is_some_and(|t| t.elapsed() > Duration::from_millis(500))
+        {
+            self.save();
+        }
+        // Several changes at once are published together.
+        if self.changed && self.published.elapsed() > Duration::from_millis(30) {
+            self.publish();
+        }
+    }
+
+    fn publish(&mut self) {
+        self.changed = false;
+        self.published = Instant::now();
+        *lock(&self.shared.state) = Arc::new(self.state.clone());
+        for listener in lock(&self.shared.listeners).iter() {
+            listener();
+        }
+    }
+
+    fn save(&mut self) {
+        self.unsaved = None;
+        self.saved.preferences = self.state.preferences.clone();
+        self.saved.stations = self.state.stations.to_vec();
+        self.saved.favourites = self.state.favourites.to_vec();
+        self.saved.station = self.state.station;
+        self.saved.volume = self.state.volume;
+        self.saved.muted = self.state.muted;
+        // Nothing useful can be done if the disk is full. The radio goes on.
+        let _ = self.store.save(&self.saved);
+    }
+
+    fn touch(&mut self) {
+        self.changed = true;
+        self.unsaved.get_or_insert_with(Instant::now);
+    }
+
+    fn problem(&mut self, problem: Option<Problem>) {
+        if self.state.problem != problem {
+            self.state.problem = problem;
+            self.changed = true;
+        }
+    }
+
+    fn command(&mut self, command: Command) {
+        match command {
+            Command::Play(station) => self.play(station.or(self.state.station)),
+            Command::Stop => self.stop(),
+            Command::Toggle if self.state.is_on() => self.stop(),
+            Command::Toggle => self.play(self.state.station),
+            Command::Next => self.step(1),
+            Command::Previous => self.step(-1),
+            Command::Favourite(id, on) => {
+                let mut list = self.state.favourites.to_vec();
+                list.retain(|&f| f != id);
+                if on {
+                    list.push(id);
+                }
+                self.state.favourites = Arc::new(list);
+                self.touch();
+            }
+            Command::Volume(v) => {
+                self.state.volume = v.min(100);
+                self.state.muted = false;
+                self.output.set_volume(self.state.volume, false);
+                self.touch();
+            }
+            Command::Mute(muted) => {
+                self.state.muted = muted;
+                self.output.set_volume(self.state.volume, muted);
+                self.touch();
+            }
+            Command::Scan => self.start_scan(),
+            Command::CancelScan => {
+                if self.scan.take().is_some() {
+                    self.state.scan = None;
+                    self.state.phase = Phase::Stopped;
+                    self.idle = Some(Instant::now());
+                    self.changed = true;
+                }
+            }
+            Command::Preferences(preferences) => {
+                let receiver = preferences.receiver != self.state.preferences.receiver;
+                self.state.preferences = preferences;
+                self.touch();
+                if receiver {
+                    let on = self.state.is_on();
+                    self.stop();
+                    self.close_source();
+                    self.watch();
+                    if on {
+                        self.play(self.state.station);
+                    }
+                }
+            }
+            Command::Retry => {
+                self.problem(None);
+                if self.state.is_on() {
+                    self.close_source();
+                    self.play(self.state.station);
+                }
+            }
+        }
+    }
+
+    /// Moves through the favourites, or through all stations when the current one is
+    /// not a favourite.
+    fn step(&mut self, by: isize) {
+        let short: Vec<u32> = self.state.shortlist().iter().map(|s| s.id).collect();
+        let current = self.state.station;
+        let list = if current.is_none_or(|id| short.contains(&id)) {
+            short
+        } else {
+            self.state.stations.iter().map(|s| s.id).collect()
+        };
+        if list.is_empty() {
+            return;
+        }
+        let next = match list.iter().position(|&id| Some(id) == current) {
+            Some(at) => (at as isize + by).rem_euclid(list.len() as isize) as usize,
+            None => 0,
+        };
+        self.play(Some(list[next]));
+    }
+
+    fn play(&mut self, station: Option<u32>) {
+        let Some(info) = station.and_then(|id| self.state.find(id)).cloned() else {
+            return;
+        };
+        self.scan = None;
+        self.state.scan = None;
+        self.idle = None;
+        self.problem(None);
+        self.state.station = Some(info.id);
+        self.state.phase = Phase::Connecting;
+        self.clear_programme();
+        self.output.clear();
+        self.audio = audio::Decoder::default();
+        self.history.clear();
+        self.heard = Instant::now();
+        self.touch();
+        let Some(channel) = channels::by_name(&info.channel) else {
+            return;
+        };
+        if self.source.is_none() || self.channel != Some(channel.name) {
+            self.tune(channel);
+        }
+        self.decoder.select(Some(info.id));
+    }
+
+    fn stop(&mut self) {
+        if self.scan.take().is_some() || self.state.is_on() {
+            self.idle = Some(Instant::now());
+        }
+        self.state.scan = None;
+        self.state.phase = Phase::Stopped;
+        self.problem(None);
+        self.state.signal = Default::default();
+        self.clear_programme();
+        self.decoder.select(None);
+        self.output.clear();
+        self.changed = true;
+    }
+
+    fn clear_programme(&mut self) {
+        self.state.text.clear();
+        self.state.title = None;
+        self.state.artist = None;
+        self.state.image = None;
+    }
+
+    fn start_scan(&mut self) {
+        self.stop();
+        self.idle = None;
+        self.state.phase = Phase::Scanning;
+        self.scan = Some(Scan::new());
+        self.scan_channel();
+    }
+
+    /// Goes to the next channel of the scan, or ends it.
+    fn scan_channel(&mut self) {
+        let Some(scan) = &self.scan else { return };
+        let (done, total, found) = scan.progress();
+        if let Some(channel) = scan.channel() {
+            self.state.scan = Some(ScanProgress {
+                channel: channel.name.into(),
+                done,
+                total,
+                found,
+            });
+            self.changed = true;
+            self.tune(channel);
+            return;
+        }
+        let Some(scan) = self.scan.take() else { return };
+        let mut stations = scan.into_stations();
+        self.state.scan = None;
+        self.state.phase = Phase::Stopped;
+        self.idle = Some(Instant::now());
+        if stations.is_empty() {
+            self.problem(Some(Problem::NothingFound));
+            return;
+        }
+        // Favourites stay, even if they could not be received this time.
+        for known in self.state.stations.iter() {
+            let kept = self.state.is_favourite(known.id) || self.state.station == Some(known.id);
+            if kept && stations.iter().all(|s| s.id != known.id) {
+                stations.push(known.clone());
+            }
+        }
+        scan::sort(&mut stations);
+        if self.state.station.is_none() {
+            self.state.station = stations.first().map(|s| s.id);
+        }
+        self.state.stations = Arc::new(stations);
+        self.touch();
+    }
+
+    fn tune(&mut self, channel: channels::Channel) {
+        self.channel = Some(channel.name);
+        self.tuned = false;
+        self.search = None;
+        self.searched = false;
+        self.best_snr = 0.0;
+        self.faded = 0;
+        self.snr = 0.0;
+        self.decoder.reset();
+        self.state.signal = Default::default();
+        if self.source.is_none() && !self.open_source() {
+            return;
+        }
+        let gain = self.saved.gains.get(channel.name).copied();
+        self.searched = gain.is_some();
+        let gain = gain.or_else(|| gain::starting_point(&self.gains));
+        if let Some(source) = &mut self.source {
+            if let Some(gain) = gain {
+                source.set_gain(gain);
+                self.state.signal.gain = Some(gain);
+            }
+            source.tune(channel.hz);
+        }
+    }
+
+    fn open_source(&mut self) -> bool {
+        self.watcher = None;
+        self.generation += 1;
+        self.backlog = Backlog::default();
+        let generation = self.generation;
+        let sender = self.sender.clone();
+        let emit = Arc::new(move |event| sender.send(Message::Source(generation, event)).is_ok());
+        let backlog = self.backlog.clone();
+        let opened = if let Some(path) = &self.options.files {
+            Source::files(path.clone(), self.options.fast, backlog, emit)
+                .map_err(|_| Problem::NoReceiver)
+        } else {
+            let helper = &self.options.paths.helper;
+            match &self.state.preferences.receiver {
+                ReceiverChoice::Automatic => Source::usb(helper, None, backlog, emit),
+                ReceiverChoice::Usb(serial) => Source::usb(helper, Some(serial), backlog, emit),
+                ReceiverChoice::Network(address) => Source::network(address, backlog, emit),
+            }
+            .map_err(|_| match self.state.preferences.receiver {
+                ReceiverChoice::Network(_) => Problem::NetworkReceiver,
+                _ => Problem::Installation,
+            })
+        };
+        match opened {
+            Ok(source) => {
+                self.source = Some(source);
+                true
+            }
+            Err(problem) => {
+                self.failed(problem);
+                false
+            }
+        }
+    }
+
+    fn close_source(&mut self) {
+        self.source = None;
+        self.generation += 1;
+        self.channel = None;
+        self.tuned = false;
+        self.search = None;
+    }
+
+    /// Looks out for sticks while none is in use.
+    fn watch(&mut self) {
+        if self.source.is_some() || self.watcher.is_some() {
+            return;
+        }
+        if self.options.files.is_some() {
+            self.devices(vec![("test".into(), "Test signal".into())]);
+            return;
+        }
+        let sender = self.sender.clone();
+        self.watcher = Watcher::start(&self.options.paths.helper, move |devices| {
+            let _ = sender.send(Message::Devices(devices));
+        })
+        .ok();
+        if self.watcher.is_none() {
+            self.problem(Some(Problem::Installation));
+        }
+    }
+
+    fn devices(&mut self, devices: Vec<Device>) {
+        let receiver = &mut self.state.receiver;
+        let chosen = match &self.state.preferences.receiver {
+            ReceiverChoice::Usb(serial) => devices.iter().find(|d| d.0 == *serial),
+            _ => devices.first(),
+        };
+        let network = matches!(self.state.preferences.receiver, ReceiverChoice::Network(_));
+        let appeared = chosen.is_some() && !receiver.connected;
+        receiver.connected = chosen.is_some() || network;
+        if let Some((_, name)) = chosen {
+            receiver.name.clone_from(name);
+        }
+        receiver.available = devices;
+        self.changed = true;
+        if appeared && self.source.is_none() {
+            // Carry on where a missing stick stopped us.
+            let waiting = matches!(
+                self.state.problem,
+                Some(Problem::NoReceiver | Problem::ReceiverLost | Problem::DriverMissing)
+            );
+            if waiting && self.state.is_on() {
+                self.play(self.state.station);
+            } else if waiting {
+                self.problem(None);
+            }
+        }
+    }
+
+    /// The receiver stopped working.
+    fn failed(&mut self, problem: Problem) {
+        self.close_source();
+        self.output.clear();
+        if self.scan.take().is_some() {
+            self.state.scan = None;
+            self.state.phase = Phase::Stopped;
+        } else if self.state.is_on() {
+            self.state.phase = Phase::NoSignal;
+        }
+        self.state.signal = Default::default();
+        self.state.receiver.connected = problem == Problem::ReceiverBusy;
+        self.problem(Some(problem));
+        self.watch();
+    }
+
+    fn source_event(&mut self, event: SourceEvent) {
+        match event {
+            SourceEvent::Ready { tuner, name, gains } => {
+                self.state.receiver.connected = true;
+                self.state.receiver.tuner = tuner;
+                self.state.receiver.name = name;
+                self.gains = gains;
+                self.changed = true;
+                if self.state.signal.gain.is_none()
+                    && let Some(gain) = gain::starting_point(&self.gains)
+                    && let Some(source) = &mut self.source
+                {
+                    source.set_gain(gain);
+                }
+            }
+            SourceEvent::Tuned(hz) => {
+                let wanted = self.channel.and_then(channels::by_name);
+                self.tuned = wanted.is_some_and(|c| c.hz == hz);
+                self.decoder.reset();
+                if let Some(scan) = self.scan.as_mut().filter(|_| self.tuned) {
+                    scan.tuned();
+                }
+            }
+            SourceEvent::Gain(gain) => {
+                self.state.signal.gain = Some(gain);
+                if let Some(search) = &mut self.search {
+                    search.applied(gain);
+                }
+            }
+            SourceEvent::Failed(problem) => self.failed(problem),
+            SourceEvent::Samples(samples) => {
+                if !self.tuned {
+                    return;
+                }
+                for event in self.decoder.push(&samples) {
+                    self.decoded(event);
+                    if !self.tuned {
+                        return;
+                    }
+                }
+            }
+        }
+    }
+
+    fn decoded(&mut self, event: Event) {
+        match event {
+            Event::Signal(signal) => self.signal(&signal),
+            Event::Ensemble(ensemble) => {
+                if let Some(scan) = &mut self.scan {
+                    scan.news();
+                } else if let Some(channel) = self.channel {
+                    self.refresh(&scan::stations(&ensemble, channel));
+                }
+            }
+            Event::Audio(frame) => self.sound(&frame),
+            Event::Label(label) => {
+                self.state.text = label.text;
+                self.state.title = label.title;
+                self.state.artist = label.artist;
+                self.changed = true;
+            }
+            Event::Image { kind, image } => {
+                self.state.image = Some(Arc::new(Image::new(mime(kind), image.data)));
+                self.changed = true;
+            }
+            Event::Logo {
+                service,
+                kind,
+                data,
+                ..
+            } => {
+                let image = Image::new(mime(kind), data);
+                let known = self.state.logos.get(&service);
+                // Several sizes may be sent: keep the largest.
+                if known.is_none_or(|k| k.id != image.id && k.data.len() <= image.data.len()) {
+                    let _ = self.store.save_logo(service, &image);
+                    Arc::make_mut(&mut self.state.logos).insert(service, Arc::new(image));
+                    self.changed = true;
+                }
+            }
+        }
+    }
+
+    /// Takes over changes that a multiplex announces, such as a new station name.
+    fn refresh(&mut self, current: &[crate::StationInfo]) {
+        let changed = current.iter().any(|s| {
+            self.state
+                .stations
+                .iter()
+                .any(|k| k.id == s.id && k.channel == s.channel && k != s)
+        });
+        if !changed {
+            return;
+        }
+        let stations = Arc::make_mut(&mut self.state.stations);
+        for new in current {
+            if let Some(known) = stations
+                .iter_mut()
+                .find(|k| k.id == new.id && k.channel == new.channel)
+            {
+                // Details arrive bit by bit, so do not forget what is not yet known.
+                let genre = new.genre.or(known.genre);
+                *known = crate::StationInfo {
+                    genre,
+                    ..new.clone()
+                };
+            }
+        }
+        scan::sort(stations);
+        self.touch();
+    }
+
+    fn signal(&mut self, signal: &daboxide_dab::Signal) {
+        let snr = signal.locked.then_some(signal.snr);
+        self.snr = match snr {
+            Some(new) if self.snr == 0.0 => new,
+            Some(new) => self.snr + (new - self.snr) * 0.15,
+            None => 0.0,
+        };
+        self.search_gain(snr);
+
+        let shown = &mut self.state.signal;
+        shown.snr = self.snr;
+        shown.offset = signal.offset;
+        shown.level = signal.level;
+        let total = self.history.len().max(1) as f32;
+        let good = self.history.iter().filter(|&&g| g).count() as f32;
+        shown.intact = if self.history.is_empty() {
+            signal.intact
+        } else {
+            good / total
+        };
+        shown.quality = match (snr, shown.intact) {
+            (None, _) => Quality::None,
+            (_, i) if i >= 0.995 && self.snr >= 8.5 => Quality::Good,
+            (_, i) if i >= 0.95 && self.snr >= 6.0 => Quality::Fair,
+            _ => Quality::Poor,
+        };
+        // 4 dB is hopeless, 18 dB is perfect.
+        shown.meter = if snr.is_some() {
+            ((self.snr - 4.0) / 14.0).clamp(0.03, 1.0)
+        } else {
+            0.0
+        };
+        self.changed = true;
+
+        if let Some(scan) = &mut self.scan {
+            scan.adjusting = self.search.is_some();
+            if scan.frame(snr, self.decoder.ensemble()) {
+                self.tuned = false;
+                self.scan_channel();
+            }
+        }
+    }
+
+    /// Starts and runs the search for the best gain.
+    fn search_gain(&mut self, snr: Option<f32>) {
+        let mut wanted = None;
+        if let Some(search) = &mut self.search {
+            match search.frame(snr) {
+                Step::Wait => {}
+                Step::Try(gain) => wanted = Some(gain),
+                Step::Done(gain) => {
+                    wanted = Some(gain);
+                    self.search = None;
+                    self.searched = true;
+                    self.best_snr = 0.0;
+                    if let Some(channel) = self.channel {
+                        self.saved.gains.insert(channel.into(), gain);
+                        self.unsaved.get_or_insert_with(Instant::now);
+                    }
+                }
+            }
+        } else if snr.is_some() {
+            self.best_snr = self.best_snr.max(self.snr);
+            // Reception got a lot worse for ten seconds: the antenna probably moved.
+            self.faded = if self.snr < self.best_snr - FADED && self.snr < 9.0 {
+                self.faded + 1
+            } else {
+                0
+            };
+            if !self.searched || self.faded > 100 {
+                self.faded = 0;
+                self.searched = true;
+                if let Some((search, first)) = Search::new(&self.gains) {
+                    self.search = Some(search);
+                    wanted = Some(first);
+                }
+            }
+        }
+        if let (Some(gain), Some(source)) = (wanted, &mut self.source) {
+            source.set_gain(gain);
+        }
+    }
+
+    fn sound(&mut self, frame: &AudioFrame) {
+        if !self.state.is_on() {
+            return;
+        }
+        let intact = !matches!(
+            frame,
+            AudioFrame::Aac { data: None, .. } | AudioFrame::Mp2 { data: None }
+        );
+        if self.history.len() == HISTORY {
+            self.history.pop_front();
+        }
+        self.history.push_back(intact);
+        if intact {
+            self.heard = Instant::now();
+        }
+        let samples = self.audio.decode(frame);
+        self.output.push(&samples);
+        let samples: Arc<[f32]> = samples.into();
+        lock(&self.shared.taps).retain(|tap| {
+            use std::sync::mpsc::TrySendError;
+            !matches!(
+                tap.try_send(samples.clone()),
+                Err(TrySendError::Disconnected(_))
+            )
+        });
+        self.update_phase();
+    }
+
+    fn update_phase(&mut self) {
+        let broken = self
+            .state
+            .problem
+            .is_some_and(|p| p != Problem::AudioOutput);
+        let phase = if broken || self.heard.elapsed() > PATIENCE {
+            Phase::NoSignal
+        } else if !self.history.is_empty() && self.output.is_running() {
+            Phase::Playing
+        } else {
+            Phase::Connecting
+        };
+        if phase != self.state.phase {
+            self.state.phase = phase;
+            self.changed = true;
+        }
+    }
+}
+
+fn mime(kind: ImageKind) -> &'static str {
+    match kind {
+        ImageKind::Jpeg => "image/jpeg",
+        ImageKind::Png => "image/png",
+    }
+}
+
+const _: () = assert!(RATE == 48_000);

@@ -1,0 +1,20 @@
+[package]
+name = "daboxide-i18n"
+description = "Translations shared by every DABoxide interface"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+fluent-bundle = "0.16"
+sys-locale = "0.3"
+unic-langid = "0.9"
+
+[dev-dependencies]
+fluent-syntax = "0.12"
+
+[lints]
+workspace = true

@@ -1,0 +1,234 @@
+//! Translations shared by every DABoxide interface.
+//!
+//! The texts are in `locales/<language>/app.ftl`, in the [Fluent] format. To add a
+//! language, translate that file and add a line to [`LANGUAGES`].
+//!
+//! [Fluent]: https://projectfluent.org
+
+use fluent_bundle::concurrent::FluentBundle;
+use fluent_bundle::{FluentArgs, FluentResource, FluentValue};
+use unic_langid::LanguageIdentifier;
+
+/// An available language.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Language {
+    pub code: &'static str,
+    /// The language's name for itself.
+    pub name: &'static str,
+    /// Written from right to left.
+    pub rtl: bool,
+    /// Writes 1.5 with a comma.
+    comma: bool,
+    source: &'static str,
+}
+
+macro_rules! language {
+    ($code:literal, $name:literal, $comma:literal) => {
+        language!($code, $name, $comma, false)
+    };
+    ($code:literal, $name:literal, $comma:literal, $rtl:literal) => {
+        Language {
+            code: $code,
+            name: $name,
+            rtl: $rtl,
+            comma: $comma,
+            source: include_str!(concat!("../locales/", $code, "/app.ftl")),
+        }
+    };
+}
+
+/// All languages, sorted by name for display. English is the fallback.
+pub const LANGUAGES: &[Language] = &[
+    language!("de", "Deutsch", true),
+    language!("en", "English", false),
+];
+
+/// A value to insert into a text.
+pub type Value<'a> = FluentValue<'a>;
+
+/// Provides all texts in one language.
+pub struct Translator {
+    language: Language,
+    bundle: FluentBundle<FluentResource>,
+    fallback: Option<FluentBundle<FluentResource>>,
+}
+
+impl Translator {
+    /// Uses the given language, or the system's when it is `None` or unknown.
+    #[must_use]
+    pub fn new(code: Option<&str>) -> Self {
+        let language = code.and_then(find).unwrap_or_else(system);
+        let fallback = (language.code != "en").then(|| bundle(&english()));
+        Self {
+            language,
+            bundle: bundle(&language),
+            fallback,
+        }
+    }
+
+    #[must_use]
+    pub fn language(&self) -> Language {
+        self.language
+    }
+
+    /// Looks up a text.
+    #[must_use]
+    pub fn tr(&self, key: &str) -> String {
+        self.format(key, None)
+    }
+
+    /// Looks up a text and fills in values.
+    #[must_use]
+    pub fn tr_with(&self, key: &str, values: &[(&str, Value)]) -> String {
+        let args: FluentArgs = values.iter().map(|(k, v)| (*k, v.clone())).collect();
+        self.format(key, Some(&args))
+    }
+
+    fn format(&self, key: &str, args: Option<&FluentArgs>) -> String {
+        std::iter::once(&self.bundle)
+            .chain(&self.fallback)
+            .find_map(|bundle| {
+                let pattern = bundle.get_message(key)?.value()?;
+                let mut problems = Vec::new();
+                Some(
+                    bundle
+                        .format_pattern(pattern, args, &mut problems)
+                        .into_owned(),
+                )
+            })
+            .unwrap_or_else(|| key.to_owned())
+    }
+
+    /// Writes a number the way the language does.
+    #[must_use]
+    pub fn decimal(&self, value: f64, digits: usize) -> String {
+        let text = format!("{value:.digits$}").replace('-', "\u{2212}");
+        if self.language.comma {
+            text.replace('.', ",")
+        } else {
+            text
+        }
+    }
+
+    /// Every text of this language, for the web page.
+    pub fn all(&self) -> impl Iterator<Item = (&'static str, &'static str)> {
+        self.language.source.lines().filter_map(|line| {
+            let (key, text) = line.split_once(" = ")?;
+            let plain = !key.starts_with([' ', '#']) && !text.starts_with("{ $count ->");
+            plain.then_some((key, text))
+        })
+    }
+}
+
+fn bundle(language: &Language) -> FluentBundle<FluentResource> {
+    let id: LanguageIdentifier = language.code.parse().unwrap_or_default();
+    let mut bundle = FluentBundle::new_concurrent(vec![id]);
+    // Direction marks around inserted names only matter in right-to-left text.
+    bundle.set_use_isolating(language.rtl);
+    // The tests make sure that all files are free of errors.
+    let resource = FluentResource::try_new(language.source.into()).unwrap_or_else(|(r, _)| r);
+    let _ = bundle.add_resource(resource);
+    bundle
+}
+
+fn english() -> Language {
+    LANGUAGES[LANGUAGES.iter().position(|l| l.code == "en").unwrap_or(0)]
+}
+
+/// Finds a language by its code, such as `de`, `de-AT` or `pt_BR.UTF-8`.
+#[must_use]
+pub fn find(code: &str) -> Option<Language> {
+    let base = code.split(['-', '_', '.', '@']).next()?.to_lowercase();
+    let base = match base.as_str() {
+        // Both written forms of Norwegian, and the language as a whole.
+        "no" | "nn" => "nb",
+        other => other,
+    };
+    LANGUAGES.iter().find(|l| l.code == base).copied()
+}
+
+/// The best language for a list of preferences, most wanted first.
+#[must_use]
+pub fn negotiate<'a>(wanted: impl IntoIterator<Item = &'a str>) -> Language {
+    wanted.into_iter().find_map(find).unwrap_or_else(english)
+}
+
+fn system() -> Language {
+    let wanted: Vec<String> = sys_locale::get_locales().collect();
+    negotiate(wanted.iter().map(String::as_str))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fluent_syntax::ast::Entry;
+    use std::collections::{BTreeMap, BTreeSet};
+
+    /// Every message with the names of the values it uses.
+    fn messages(language: &Language) -> BTreeMap<String, BTreeSet<String>> {
+        let parsed = fluent_syntax::parser::parse(language.source)
+            .unwrap_or_else(|(_, errors)| panic!("{}: {errors:?}", language.code));
+        let mut found = BTreeMap::new();
+        for entry in &parsed.body {
+            if let Entry::Message(m) = entry {
+                let text = format!("{m:?}");
+                let values = text
+                    .split("VariableReference { id: Identifier { name: \"")
+                    .skip(1)
+                    .filter_map(|rest| Some(rest.split_once('"')?.0.to_owned()))
+                    .collect();
+                let twice = found.insert(m.id.name.to_owned(), values);
+                assert!(
+                    twice.is_none(),
+                    "{}: {} appears twice",
+                    language.code,
+                    m.id.name
+                );
+            }
+        }
+        found
+    }
+
+    #[test]
+    fn languages_are_complete() {
+        let english = messages(&english());
+        for language in LANGUAGES {
+            let own = messages(language);
+            for (key, values) in &english {
+                let translated = own.get(key);
+                assert_eq!(translated, Some(values), "{}: {key}", language.code);
+            }
+            let extra: Vec<_> = own.keys().filter(|k| !english.contains_key(*k)).collect();
+            assert!(extra.is_empty(), "{}: {extra:?}", language.code);
+        }
+    }
+
+    #[test]
+    fn chooses_a_language() {
+        assert_eq!(negotiate(["xx-YY", "de-AT", "en"]).code, "de");
+        assert_eq!(negotiate(["de_DE.UTF-8"]).code, "de");
+        assert_eq!(negotiate(["tlh"]).code, "en");
+        assert_eq!(negotiate([]).code, "en");
+    }
+
+    #[test]
+    fn fills_in_values() {
+        let t = Translator::new(Some("en"));
+        assert_eq!(
+            t.tr_with("scan-found", &[("count", 1.into())]),
+            "1 station found"
+        );
+        assert_eq!(
+            t.tr_with("scan-found", &[("count", 61.into())]),
+            "61 stations found"
+        );
+        assert_eq!(t.tr("nonsense"), "nonsense");
+        let t = Translator::new(Some("de"));
+        assert_eq!(
+            t.tr_with("scan-channel", &[("channel", "11D".into())]),
+            "Kanal 11D wird durchsucht …"
+        );
+        assert_eq!(t.decimal(-12.34, 1), "−12,3");
+        assert!(t.all().any(|(key, text)| key == "stop" && text == "Stopp"));
+    }
+}
