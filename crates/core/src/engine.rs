@@ -2,6 +2,7 @@
 
 use crate::audio;
 use crate::gain::{self, Search, Step};
+use crate::leveller::Leveller;
 use crate::output::{Output, RATE};
 use crate::paths::Paths;
 use crate::scan::{self, Scan};
@@ -205,6 +206,7 @@ struct Radio {
 
     decoder: Decoder,
     audio: audio::Decoder,
+    leveller: Leveller,
     output: Output,
     scan: Option<Scan>,
     search: Option<Search>,
@@ -253,6 +255,7 @@ impl Radio {
             idle: None,
             decoder: Decoder::new(),
             audio: audio::Decoder::default(),
+            leveller: Leveller::default(),
             output,
             scan: None,
             search: None,
@@ -457,6 +460,7 @@ impl Radio {
         self.clear_programme();
         self.output.clear();
         self.audio = audio::Decoder::default();
+        self.leveller = Leveller::default();
         self.history.clear();
         self.heard = Instant::now();
         self.touch();
@@ -879,7 +883,8 @@ impl Radio {
         if intact {
             self.heard = Instant::now();
         }
-        let samples = self.audio.decode(frame);
+        let mut samples = self.audio.decode(frame);
+        self.leveller.process(&mut samples);
         self.output.push(&samples);
         let samples: Arc<[f32]> = samples.into();
         lock(&self.shared.taps).retain(|tap| {

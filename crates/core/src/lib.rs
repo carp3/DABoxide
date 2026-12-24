@@ -6,6 +6,7 @@
 mod audio;
 mod engine;
 mod gain;
+mod leveller;
 mod output;
 mod paths;
 mod resample;

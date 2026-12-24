@@ -195,3 +195,23 @@ impl Output {
         self.stream.is_none() || lock(&self.buffer).running
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn full_volume_changes_nothing() {
+        let mut buffer = Buffer {
+            running: true,
+            volume: 1.0,
+            ..Buffer::default()
+        };
+        buffer.frames.extend([[0.5, -0.5]; 9000]);
+        let last = (0..8000).map(|_| buffer.next(1.0)).last().unwrap();
+        assert!(
+            (last[0] - 0.5).abs() < 0.001 && (last[1] + 0.5).abs() < 0.001,
+            "{last:?}"
+        );
+    }
+}

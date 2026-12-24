@@ -1,0 +1,713 @@
+//! The main window: favourites beside the player, the station list or the reception.
+
+use crate::app::app;
+use crate::kit::*;
+use crate::list::StationList;
+use crate::{settings, tile};
+use daboxide_core::{Command, Quality, State};
+use daboxide_i18n::Translator;
+use daboxide_ui::{self as ui, Action, Symbol};
+use objc2::rc::Retained;
+use objc2::runtime::{NSObject, NSObjectProtocol, ProtocolObject};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
+use objc2_app_kit::*;
+use objc2_foundation::{NSArray, NSSize, NSString};
+use std::cell::{Cell, RefCell};
+use std::sync::Arc;
+
+const TABS: &str = "tabs";
+const SETTINGS: &str = "settings";
+const ARTWORK: f64 = 240.0;
+
+fn toolbar_items() -> Retained<NSArray<NSString>> {
+    let space = unsafe { NSToolbarFlexibleSpaceItemIdentifier };
+    let divider = unsafe { NSToolbarSidebarTrackingSeparatorItemIdentifier };
+    NSArray::from_slice(&[divider, space, &ns(TABS), space, &ns(SETTINGS)])
+}
+
+struct Items {
+    tabs: Retained<NSSegmentedControl>,
+    settings: String,
+}
+
+define_class!(
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "DABoxideToolbar"]
+    #[ivars = Items]
+    struct ToolbarItems;
+
+    unsafe impl NSObjectProtocol for ToolbarItems {}
+
+    unsafe impl NSToolbarDelegate for ToolbarItems {
+        #[unsafe(method_id(toolbar:itemForItemIdentifier:willBeInsertedIntoToolbar:))]
+        fn item(
+            &self,
+            _: &NSToolbar,
+            identifier: &NSString,
+            _: bool,
+        ) -> Option<Retained<NSToolbarItem>> {
+            let item =
+                NSToolbarItem::initWithItemIdentifier(NSToolbarItem::alloc(self.mtm()), identifier);
+            if identifier.to_string() == TABS {
+                item.setView(Some(&self.ivars().tabs));
+            } else {
+                let button = NSButton::new(self.mtm());
+                button.setBezelStyle(NSBezelStyle::Toolbar);
+                button.setTitle(&ns(""));
+                button.setImage(symbol("gearshape", 15.0).as_deref());
+                on_action(&button, settings::show);
+                describe(&button, &self.ivars().settings);
+                item.setView(Some(&button));
+                item.setLabel(&ns(&self.ivars().settings));
+            }
+            Some(item)
+        }
+
+        #[unsafe(method_id(toolbarDefaultItemIdentifiers:))]
+        fn standard(&self, _: &NSToolbar) -> Retained<NSArray<NSString>> {
+            toolbar_items()
+        }
+
+        #[unsafe(method_id(toolbarAllowedItemIdentifiers:))]
+        fn allowed(&self, _: &NSToolbar) -> Retained<NSArray<NSString>> {
+            toolbar_items()
+        }
+    }
+);
+
+pub struct MainView {
+    toolbar: Retained<ToolbarItems>,
+    split: Retained<NSSplitViewController>,
+    tab: Cell<isize>,
+    favourites: StationList,
+    favourites_empty: Retained<NSTextField>,
+    pages: [Retained<NSView>; 3],
+    player: PlayerView,
+    notice: NoticeView,
+    stations: StationList,
+    search: Retained<NSSearchField>,
+    count: Retained<NSTextField>,
+    scan: Retained<NSButton>,
+    signal: SignalView,
+    dot: Retained<NSImageView>,
+    receiver: Retained<NSTextField>,
+    reception: Retained<NSTextField>,
+}
+
+pub fn create(mtm: MainThreadMarker) -> Retained<NSWindow> {
+    let style = NSWindowStyleMask::Titled
+        | NSWindowStyleMask::Closable
+        | NSWindowStyleMask::Miniaturizable
+        | NSWindowStyleMask::Resizable
+        | NSWindowStyleMask::FullSizeContentView;
+    let window = unsafe {
+        NSWindow::initWithContentRect_styleMask_backing_defer(
+            NSWindow::alloc(mtm),
+            rect(900.0, 620.0),
+            style,
+            NSBackingStoreType::Buffered,
+            false,
+        )
+    };
+    unsafe { window.setReleasedWhenClosed(false) };
+    window.setTitle(&ns("DABoxide"));
+    window.setTitleVisibility(NSWindowTitleVisibility::Hidden);
+    window.setToolbarStyle(NSWindowToolbarStyle::Unified);
+    window.setContentMinSize(NSSize::new(760.0, 560.0));
+    window
+}
+
+impl MainView {
+    pub fn new(mtm: MainThreadMarker, texts: &Translator, tab: isize) -> Self {
+        // Favourites
+        let favourites = StationList::new(mtm, false);
+        let heading = label(mtm, &texts.tr("your-stations"));
+        style(&heading, unsafe { NSFontTextStyleSubheadline }, true);
+        secondary(&heading);
+        let favourites_empty = paragraph(mtm, &texts.tr("your-stations-empty"), 170.0);
+        secondary(&favourites_empty);
+        style(
+            &favourites_empty,
+            unsafe { NSFontTextStyleSubheadline },
+            false,
+        );
+        let side = NSView::new(mtm);
+        fill(&side, &favourites.view, [28.0, 0.0, 0.0]);
+        for (view, top) in [(&heading, 8.0), (&favourites_empty, 34.0)] {
+            view.setTranslatesAutoresizingMaskIntoConstraints(false);
+            side.addSubview(view);
+            let guide = side.safeAreaLayoutGuide();
+            view.topAnchor()
+                .constraintEqualToAnchor_constant(&guide.topAnchor(), top)
+                .setActive(true);
+            view.leadingAnchor()
+                .constraintEqualToAnchor_constant(&guide.leadingAnchor(), 18.0)
+                .setActive(true);
+            guide
+                .trailingAnchor()
+                .constraintGreaterThanOrEqualToAnchor_constant(&view.trailingAnchor(), 12.0)
+                .setActive(true);
+        }
+
+        // Radio
+        let player = PlayerView::new(mtm, texts);
+        let notice = NoticeView::new(mtm);
+        let radio = NSView::new(mtm);
+        center(&radio, &player.view);
+        center(&radio, &notice.view);
+
+        // Stations
+        let stations = StationList::new(mtm, true);
+        let search = NSSearchField::new(mtm);
+        search.setPlaceholderString(Some(&ns(&texts.tr("search-stations"))));
+        search.setSendsSearchStringImmediately(true);
+        on_action(&search, || app().update());
+        search
+            .widthAnchor()
+            .constraintGreaterThanOrEqualToConstant(180.0)
+            .setActive(true);
+        let count = label(mtm, "");
+        secondary(&count);
+        let scan = text_button(mtm, &texts.tr("scan-again"), || {
+            app().engine.send(Command::Scan)
+        });
+        let bar = row(mtm, &[&search, &spacer(mtm), &count, &scan], 12.0);
+        let all = NSView::new(mtm);
+        fill(&all, &stations.view, [48.0, 8.0, 0.0]);
+        bar.setTranslatesAutoresizingMaskIntoConstraints(false);
+        all.addSubview(&bar);
+        let guide = all.safeAreaLayoutGuide();
+        NSLayoutConstraint::activateConstraints(&NSArray::from_retained_slice(&[
+            bar.topAnchor()
+                .constraintEqualToAnchor_constant(&guide.topAnchor(), 10.0),
+            bar.leadingAnchor()
+                .constraintEqualToAnchor_constant(&guide.leadingAnchor(), 20.0),
+            guide
+                .trailingAnchor()
+                .constraintEqualToAnchor_constant(&bar.trailingAnchor(), 20.0),
+        ]));
+
+        // Reception
+        let signal = SignalView::new(mtm);
+        let reception_page = NSView::new(mtm);
+        center(&reception_page, &signal.view);
+
+        // Status line
+        let dot = NSImageView::new(mtm);
+        dot.setImage(symbol("circle.fill", 7.0).as_deref());
+        let receiver = label(mtm, "");
+        let reception = label(mtm, "");
+        for text in [&receiver, &reception] {
+            style(text, unsafe { NSFontTextStyleSubheadline }, false);
+            secondary(text);
+        }
+        let status = row(mtm, &[&dot, &receiver, &spacer(mtm), &reception], 6.0);
+
+        let pages = [radio, all, reception_page];
+        let content = NSView::new(mtm);
+        for page in &pages {
+            fill(&content, page, [0.0, 0.0, 33.0]);
+        }
+        let line = separator(mtm);
+        for (view, side, bottom) in [
+            (&*line as &NSView, 0.0, 32.0),
+            (&*status as &NSView, 16.0, 8.0),
+        ] {
+            view.setTranslatesAutoresizingMaskIntoConstraints(false);
+            content.addSubview(view);
+            NSLayoutConstraint::activateConstraints(&NSArray::from_retained_slice(&[
+                view.leadingAnchor().constraintEqualToAnchor_constant(
+                    &content.safeAreaLayoutGuide().leadingAnchor(),
+                    side,
+                ),
+                content
+                    .trailingAnchor()
+                    .constraintEqualToAnchor_constant(&view.trailingAnchor(), side),
+                content
+                    .bottomAnchor()
+                    .constraintEqualToAnchor_constant(&view.bottomAnchor(), bottom),
+            ]));
+        }
+
+        let split = NSSplitViewController::new(mtm);
+        let controller = |view: &NSView| {
+            let controller = NSViewController::new(mtm);
+            controller.setView(view);
+            controller
+        };
+        let sidebar = NSSplitViewItem::sidebarWithViewController(&controller(&side));
+        sidebar.setMinimumThickness(210.0);
+        sidebar.setMaximumThickness(300.0);
+        sidebar.setCanCollapse(false);
+        split.addSplitViewItem(&sidebar);
+        split.addSplitViewItem(&NSSplitViewItem::splitViewItemWithViewController(
+            &controller(&content),
+        ));
+
+        // Tabs
+        let titles = ["nav-radio", "nav-stations", "nav-signal"].map(|key| ns(&texts.tr(key)));
+        let tabs = unsafe {
+            NSSegmentedControl::segmentedControlWithLabels_trackingMode_target_action(
+                &NSArray::from_retained_slice(&titles),
+                NSSegmentSwitchTracking::SelectOne,
+                None,
+                None,
+                mtm,
+            )
+        };
+        tabs.setSelectedSegment(tab);
+        on_action(&tabs, || {
+            let view = app().main();
+            view.tab.set(view.toolbar.ivars().tabs.selectedSegment());
+            app().update();
+        });
+        let items = Items {
+            tabs,
+            settings: texts.tr("nav-settings"),
+        };
+        let toolbar = ToolbarItems::alloc(mtm).set_ivars(items);
+        let toolbar: Retained<ToolbarItems> = unsafe { msg_send![super(toolbar), init] };
+
+        for view in [&side, &content] {
+            set_direction(view, texts.language().rtl);
+        }
+        Self {
+            toolbar,
+            split,
+            tab: Cell::new(tab),
+            favourites,
+            favourites_empty,
+            pages,
+            player,
+            notice,
+            stations,
+            search,
+            count,
+            scan,
+            signal,
+            dot,
+            receiver,
+            reception,
+        }
+    }
+
+    pub fn install(&self, window: &NSWindow) {
+        let frame = window.frame();
+        window.setContentViewController(Some(&self.split));
+        window.setFrame_display(frame, true);
+        let toolbar = NSToolbar::initWithIdentifier(NSToolbar::alloc(window.mtm()), &ns("main"));
+        toolbar.setDelegate(Some(ProtocolObject::from_ref(&*self.toolbar)));
+        toolbar.setDisplayMode(NSToolbarDisplayMode::IconOnly);
+        toolbar.setAllowsUserCustomization(false);
+        window.setToolbar(Some(&toolbar));
+    }
+
+    pub fn tab(&self) -> isize {
+        self.tab.get()
+    }
+
+    pub fn show_tab(&self, tab: isize) {
+        self.tab.set(tab);
+        self.toolbar.ivars().tabs.setSelectedSegment(tab);
+        app().update();
+    }
+
+    pub fn update(&self, state: &Arc<State>, texts: &Translator) {
+        for (n, page) in self.pages.iter().enumerate() {
+            page.setHidden(self.tab.get() != n as isize);
+        }
+        let favourites: Vec<_> = state
+            .favourites
+            .iter()
+            .filter_map(|&id| state.find(id))
+            .cloned()
+            .collect();
+        self.favourites_empty.setHidden(!favourites.is_empty());
+        self.favourites.update(state, favourites);
+
+        let notice = ui::notice(state, texts);
+        self.player.view.setHidden(notice.is_some());
+        self.notice.view.setHidden(notice.is_none());
+        match notice {
+            Some(notice) => self.notice.update(notice),
+            None => self.player.update(state, texts),
+        }
+
+        let wanted = self.search.stringValue().to_string();
+        let found: Vec<_> = ui::search(&state.stations, &wanted)
+            .into_iter()
+            .cloned()
+            .collect();
+        let count = if found.is_empty() && !wanted.is_empty() {
+            texts.tr("search-empty")
+        } else {
+            texts.tr_with("station-count", &[("count", found.len().into())])
+        };
+        set_text(&self.count, &count);
+        self.scan.setEnabled(state.scan.is_none());
+        self.stations.update(state, found);
+
+        self.signal.update(state, texts);
+
+        let (connected, receiver, reception) = ui::status_line(state, texts);
+        let colour = if connected {
+            teal()
+        } else {
+            NSColor::tertiaryLabelColor()
+        };
+        self.dot.setContentTintColor(Some(&colour));
+        set_text(&self.receiver, &receiver);
+        set_text(&self.reception, &reception);
+    }
+}
+
+fn teal() -> Retained<NSColor> {
+    colour(0x000D_7F74, 0x002D_D4BF)
+}
+
+struct PlayerView {
+    view: Retained<NSStackView>,
+    artwork: Retained<NSImageView>,
+    /// What the artwork shows, to change it only when needed.
+    shown: RefCell<String>,
+    name: Retained<NSTextField>,
+    title: Retained<NSTextField>,
+    subtitle: Retained<NSTextField>,
+    buttons: [Retained<NSButton>; 4],
+    mute: Retained<NSButton>,
+    volume: Retained<NSSlider>,
+    details: Vec<(Retained<NSTextField>, Retained<NSTextField>)>,
+}
+
+impl PlayerView {
+    fn new(mtm: MainThreadMarker, texts: &Translator) -> Self {
+        let artwork = NSImageView::new(mtm);
+        artwork.setImageScaling(NSImageScaling::ScaleProportionallyUpOrDown);
+        set_width(&artwork, ARTWORK);
+        set_height(&artwork, ARTWORK);
+        round_corners(&artwork, 14.0);
+
+        let name = label(mtm, "");
+        style(&name, unsafe { NSFontTextStyleTitle1 }, true);
+        let title = label(mtm, "");
+        style(&title, unsafe { NSFontTextStyleTitle3 }, false);
+        let subtitle = label(mtm, "");
+        secondary(&subtitle);
+        for text in [&name, &title, &subtitle] {
+            text.setAlignment(NSTextAlignment::Center);
+            text.widthAnchor()
+                .constraintLessThanOrEqualToConstant(460.0)
+                .setActive(true);
+        }
+        // Keep the space of missing lines, so that the buttons stay in place.
+        set_height(&title, 20.0);
+        set_height(&subtitle, 17.0);
+
+        let previous = icon_button(mtm, "backward.end.fill", 18.0, || {
+            app().engine.send(Command::Previous)
+        });
+        describe(&previous, &texts.tr("previous-station"));
+        let play = icon_button(mtm, "play.circle.fill", 52.0, || {
+            app().engine.send(Command::Toggle)
+        });
+        play.setContentTintColor(Some(&orange()));
+        let next = icon_button(mtm, "forward.end.fill", 18.0, || {
+            app().engine.send(Command::Next)
+        });
+        describe(&next, &texts.tr("next-station"));
+        let heart = icon_button(mtm, "heart", 18.0, || {
+            let engine = &app().engine;
+            let state = engine.state();
+            if let Some(id) = state.station {
+                engine.send(Command::Favourite(id, !state.is_favourite(id)));
+            }
+        });
+        // An empty space opposite the heart keeps the play button in the middle.
+        let balance = NSView::new(mtm);
+        for view in [&*previous as &NSView, &next, &heart, &balance] {
+            set_width(view, 32.0);
+        }
+        set_width(&play, 60.0);
+        let controls = row(mtm, &[&balance, &previous, &play, &next, &heart], 14.0);
+
+        let mute = icon_button(mtm, "speaker.wave.2.fill", 13.0, || {
+            let engine = &app().engine;
+            engine.send(Command::Mute(!engine.state().muted));
+        });
+        mute.setContentTintColor(Some(&NSColor::secondaryLabelColor()));
+        set_width(&mute, 26.0);
+        let volume = unsafe {
+            NSSlider::sliderWithValue_minValue_maxValue_target_action(
+                0.0, 0.0, 100.0, None, None, mtm,
+            )
+        };
+        on_action(&volume, || {
+            let value = app().main().player.volume.doubleValue();
+            app().engine.send(Command::Volume(value.round() as u8));
+        });
+        describe(&volume, &texts.tr("volume"));
+        set_width(&volume, 210.0);
+        let sound = row(mtm, &[&mute, &volume], 6.0);
+
+        let details: Vec<_> = (0..4)
+            .map(|_| {
+                let (key, value) = (label(mtm, ""), label(mtm, ""));
+                style(&key, unsafe { NSFontTextStyleSubheadline }, false);
+                secondary(&key);
+                (key, value)
+            })
+            .collect();
+        let pairs: Vec<_> = details
+            .iter()
+            .map(|(k, v)| column(mtm, &[k, v], 2.0, NSLayoutAttribute::CenterX))
+            .collect();
+        let pairs: Vec<&NSView> = pairs.iter().map(|p| &***p as &NSView).collect();
+        let facts = row(mtm, &pairs, 34.0);
+
+        let view = column(
+            mtm,
+            &[
+                &artwork, &name, &title, &subtitle, &controls, &sound, &facts,
+            ],
+            6.0,
+            NSLayoutAttribute::CenterX,
+        );
+        view.setCustomSpacing_afterView(18.0, &artwork);
+        view.setCustomSpacing_afterView(24.0, &subtitle);
+        view.setCustomSpacing_afterView(20.0, &controls);
+        view.setCustomSpacing_afterView(22.0, &sound);
+        Self {
+            view,
+            artwork,
+            shown: RefCell::default(),
+            name,
+            title,
+            subtitle,
+            buttons: [previous, play, next, heart],
+            mute,
+            volume,
+            details,
+        }
+    }
+
+    fn update(&self, state: &State, texts: &Translator) {
+        let player = ui::player(state, texts);
+        set_text(&self.name, &player.name);
+        set_text(&self.title, &player.title);
+        set_text(&self.subtitle, &player.subtitle);
+        self.title.setToolTip(Some(&ns(&player.title)));
+
+        let [_, play, _, heart] = &self.buttons;
+        for button in &self.buttons {
+            button.setEnabled(state.current().is_some());
+        }
+        let main = if player.on {
+            "stop.circle.fill"
+        } else {
+            "play.circle.fill"
+        };
+        play.setImage(symbol(main, 52.0).as_deref());
+        describe(play, &texts.tr(if player.on { "stop" } else { "play" }));
+        heart.setImage(
+            symbol(
+                if player.favourite {
+                    "heart.fill"
+                } else {
+                    "heart"
+                },
+                18.0,
+            )
+            .as_deref(),
+        );
+        heart.setContentTintColor(player.favourite.then(orange).as_deref());
+        describe(heart, &ui::favourite_label(player.favourite, texts));
+
+        let speaker = if state.muted {
+            "speaker.slash.fill"
+        } else {
+            "speaker.wave.2.fill"
+        };
+        self.mute.setImage(symbol(speaker, 13.0).as_deref());
+        describe(
+            &self.mute,
+            &texts.tr(if state.muted { "unmute" } else { "mute" }),
+        );
+        let volume = if state.muted {
+            0.0
+        } else {
+            f64::from(state.volume)
+        };
+        let dragging = NSEvent::pressedMouseButtons() != 0;
+        if !dragging && (self.volume.doubleValue() - volume).abs() > 0.6 {
+            self.volume.setDoubleValue(volume);
+        }
+
+        for (n, (key, value)) in self.details.iter().enumerate() {
+            let (k, v) = player.details.get(n).cloned().unwrap_or_default();
+            set_text(key, &k);
+            set_text(value, &v);
+        }
+
+        let station = state.current();
+        let shown = match (state.artwork(), station) {
+            (Some(image), _) => format!("image {}", image.id),
+            (None, Some(s)) => format!("station {} {}", s.id, s.name),
+            (None, None) => "none".into(),
+        };
+        if *self.shown.borrow() != shown {
+            *self.shown.borrow_mut() = shown;
+            let image = state
+                .artwork()
+                .and_then(|i| picture(&i.data))
+                .or_else(|| station.map(|s| tile::station(state, s, ARTWORK)));
+            self.artwork.setImage(image.as_deref());
+        }
+    }
+}
+
+struct NoticeView {
+    view: Retained<NSStackView>,
+    icon: Retained<NSImageView>,
+    title: Retained<NSTextField>,
+    text: Retained<NSTextField>,
+    progress: Retained<NSProgressIndicator>,
+    button: Retained<NSButton>,
+    action: RefCell<Option<Action>>,
+}
+
+impl NoticeView {
+    fn new(mtm: MainThreadMarker) -> Self {
+        let icon = NSImageView::new(mtm);
+        icon.setContentTintColor(Some(&orange()));
+        let title = label(mtm, "");
+        style(&title, unsafe { NSFontTextStyleTitle2 }, true);
+        let text = paragraph(mtm, "", 380.0);
+        secondary(&text);
+        text.setAlignment(NSTextAlignment::Center);
+        let progress = NSProgressIndicator::new(mtm);
+        progress.setIndeterminate(false);
+        progress.setMaxValue(1.0);
+        set_width(&progress, 300.0);
+        let button = text_button(mtm, "", || app().main().notice.run());
+        button.setControlSize(NSControlSize::Large);
+        button.setKeyEquivalent(&ns("\r"));
+        let view = column(
+            mtm,
+            &[&icon, &title, &text, &progress, &button],
+            10.0,
+            NSLayoutAttribute::CenterX,
+        );
+        view.setCustomSpacing_afterView(18.0, &icon);
+        view.setCustomSpacing_afterView(20.0, &text);
+        view.setCustomSpacing_afterView(18.0, &progress);
+        Self {
+            view,
+            icon,
+            title,
+            text,
+            progress,
+            button,
+            action: RefCell::default(),
+        }
+    }
+
+    fn update(&self, notice: ui::Notice) {
+        let name = match notice.symbol {
+            Symbol::Welcome => "antenna.radiowaves.left.and.right",
+            Symbol::Search => "magnifyingglass",
+            Symbol::Receiver => "cable.connector",
+            Symbol::Warning => "exclamationmark.triangle",
+        };
+        self.icon.setImage(symbol(name, 44.0).as_deref());
+        set_text(&self.title, &notice.title);
+        set_text(&self.text, &notice.text);
+        self.progress.setHidden(notice.progress.is_none());
+        self.progress
+            .setDoubleValue(notice.progress.unwrap_or_default());
+        self.button.setHidden(notice.button.is_none());
+        let (title, action) = notice.button.unzip();
+        self.button.setTitle(&ns(&title.unwrap_or_default()));
+        *self.action.borrow_mut() = action;
+    }
+
+    fn run(&self) {
+        let action = self.action.borrow().clone();
+        match action {
+            Some(Action::Send(command)) => app().engine.send(command),
+            // These two never happen on macOS.
+            Some(Action::DriverGuide | Action::AllowAccess) | None => {}
+        }
+    }
+}
+
+struct SignalView {
+    view: Retained<NSStackView>,
+    meter: Retained<NSLevelIndicator>,
+    title: Retained<NSTextField>,
+    text: Retained<NSTextField>,
+    rows: Vec<(Retained<NSTextField>, Retained<NSTextField>)>,
+}
+
+impl SignalView {
+    fn new(mtm: MainThreadMarker) -> Self {
+        let title = label(mtm, "");
+        style(&title, unsafe { NSFontTextStyleTitle1 }, true);
+        let text = paragraph(mtm, "", 400.0);
+        secondary(&text);
+        text.setAlignment(NSTextAlignment::Center);
+        let meter = NSLevelIndicator::new(mtm);
+        meter.setLevelIndicatorStyle(NSLevelIndicatorStyle::ContinuousCapacity);
+        meter.setMaxValue(1.0);
+        set_width(&meter, 340.0);
+        set_height(&meter, 18.0);
+
+        let rows: Vec<_> = (0..8)
+            .map(|_| {
+                let (key, value) = (label(mtm, ""), label(mtm, ""));
+                secondary(&key);
+                (key, value)
+            })
+            .collect();
+        let grid = NSGridView::gridViewWithNumberOfColumns_rows(2, 0, mtm);
+        for (key, value) in &rows {
+            grid.addRowWithViews(&NSArray::from_slice(&[key as &NSView, value as &NSView]));
+        }
+        grid.setRowSpacing(7.0);
+        grid.setColumnSpacing(24.0);
+        grid.columnAtIndex(0)
+            .setXPlacement(NSGridCellPlacement::Trailing);
+        let view = column(
+            mtm,
+            &[&title, &text, &meter, &grid],
+            10.0,
+            NSLayoutAttribute::CenterX,
+        );
+        view.setCustomSpacing_afterView(20.0, &text);
+        view.setCustomSpacing_afterView(30.0, &meter);
+        Self {
+            view,
+            meter,
+            title,
+            text,
+            rows,
+        }
+    }
+
+    fn update(&self, state: &State, texts: &Translator) {
+        let reception = ui::reception(state, texts);
+        set_text(&self.title, &reception.title);
+        set_text(&self.text, &reception.text);
+        self.meter.setDoubleValue(reception.meter);
+        let colour = match reception.quality {
+            Quality::Good => teal(),
+            Quality::Fair => NSColor::systemYellowColor(),
+            Quality::Poor | Quality::None => NSColor::systemRedColor(),
+        };
+        self.meter.setFillColor(Some(&colour));
+        for ((key, value), (k, v)) in self.rows.iter().zip(&reception.details) {
+            set_text(key, k);
+            set_text(value, v);
+        }
+    }
+}

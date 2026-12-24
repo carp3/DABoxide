@@ -1,0 +1,16 @@
+[package]
+name = "daboxide-ui"
+description = "What the native DABoxide apps show, independent of any toolkit"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+daboxide-core = { path = "../core" }
+daboxide-i18n = { path = "../i18n" }
+
+[lints]
+workspace = true

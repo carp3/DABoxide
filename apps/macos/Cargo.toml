@@ -1,0 +1,33 @@
+[package]
+name = "daboxide-macos"
+description = "DABoxide for macOS"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "DABoxide"
+path = "src/main.rs"
+
+[features]
+# Test mode for taking screenshots. See src/tour.rs.
+tour = []
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+daboxide-core = { path = "../../crates/core" }
+daboxide-i18n = { path = "../../crates/i18n" }
+daboxide-ui = { path = "../../crates/ui" }
+daboxide-web = { path = "../../crates/web" }
+dispatch2 = "0.3"
+objc2 = "0.6"
+objc2-app-kit = "0.3"
+objc2-foundation = "0.3"
+objc2-media-player = "0.3"
+objc2-quartz-core = "0.3"
+
+[lints]
+workspace = true
