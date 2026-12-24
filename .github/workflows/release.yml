@@ -115,6 +115,8 @@ jobs:
           security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain"
           security list-keychains -d user -s "$keychain" login.keychain-db
           rm "$RUNNER_TEMP/certificate.p12"
+          security find-identity -v -p codesigning "$keychain" | grep -qF "\"$SIGN_IDENTITY\"" ||
+            { echo "::error title=Signing::The certificate does not have the name in MACOS_SIGN_IDENTITY"; exit 1; }
       - uses: actions/download-artifact@v8
         with: { name: licences, path: target }
       - run: packaging/macos/bundle.sh --universal
@@ -124,11 +126,19 @@ jobs:
         if: env.CERTIFICATE != '' && env.APPLE_ID != ''
         run: |
           codesign --sign "$SIGN_IDENTITY" --timestamp dist/*.dmg
-          xcrun notarytool submit dist/*.dmg --wait --apple-id "$APPLE_ID" \
-            --team-id "$APPLE_TEAM" --password "$APPLE_PASSWORD"
+          account=(--apple-id "$APPLE_ID" --team-id "$APPLE_TEAM" --password "$APPLE_PASSWORD")
+          xcrun notarytool submit dist/*.dmg --wait --timeout 25m --output-format json \
+            "${account[@]}" >answer.json 2>answer.txt || true
+          cat answer.json answer.txt
+          status=$(jq -r .status answer.json || true)
+          if [[ $status != Accepted ]]; then
+            echo "::error title=Notarisation::Apple says: ${status:-$(tail -1 answer.txt)}"
+            xcrun notarytool log "$(jq -r .id answer.json)" "${account[@]}" || true
+            exit 1
+          fi
           xcrun stapler staple dist/*.dmg
       - name: Try it
-        run: packaging/macos/try.sh dist/*.dmg
+        run: packaging/macos/try.sh dist/*.dmg ${CERTIFICATE:+signed}
       - uses: actions/upload-artifact@v7
         with: { name: package-macos, path: dist/*, if-no-files-found: error }
 
