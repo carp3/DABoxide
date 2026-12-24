@@ -58,6 +58,7 @@ const TEXTS: &[&str] = &[
     "problem-permission-text",
     "problem-receiver-busy",
     "problem-receiver-busy-text",
+    "recent-stations",
     "problem-receiver-lost",
     "problem-receiver-lost-text",
     "problem-unknown-tuner",

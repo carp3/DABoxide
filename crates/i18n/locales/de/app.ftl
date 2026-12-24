@@ -5,6 +5,7 @@ nav-signal = Empfang
 nav-settings = Einstellungen
 
 # Player
+recent-stations = Zuletzt gehört
 your-stations = Meine Sender
 your-stations-empty = Tippe bei einem Sender auf das Herz, um ihn hier zu behalten.
 play = Wiedergabe
@@ -26,6 +27,8 @@ in-browser = Läuft in einem Webbrowser
 in-browser-text = Drücke auf Wiedergabe, um stattdessen hier zu hören.
 no-station = Wähle einen Sender aus
 station-artwork = Von { $station } gesendetes Bild
+picture-choose = Bild auswählen …
+picture-remove = Bild entfernen
 
 # Finding stations
 scan-start = Sender suchen
@@ -77,6 +80,8 @@ appearance = Erscheinungsbild
 appearance-light = Hell
 appearance-dark = Dunkel
 keep-playing = Weiterspielen, wenn das Fenster geschlossen wird
+online-logos = Fehlende Senderlogos online suchen
+online-logos-text = Nutzt RadioDNS, das Verzeichnis der Sender. Alles andere funktioniert ohne Internet.
 receiver-network = Netzwerkempfänger
 receiver-address = Adresse
 receiver-address-hint = Die Adresse eines rtl_tcp-Servers, zum Beispiel 192.168.1.20:1234
@@ -107,6 +112,7 @@ web-disconnected = Verbindung zu DABoxide verloren. Neuer Versuch …
 # About
 about = Über
 about-text = Digitalradio für deinen Computer
+about-author = von { $name }
 about-version = Version { $version }
 about-licence = Frei und quelloffen, unter der Mozilla Public License 2.0
 about-source = Quellcode

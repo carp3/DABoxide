@@ -120,7 +120,9 @@ function drawStations() {
     const found = stations.filter((s) => `${s.name} ${s.ensemble} ${s.channel}`.toLowerCase().includes(wanted));
     groups.push(found.length ? list(found) : make('p', { textContent: tr('search-empty') }));
   } else {
-    const favourites = radio.favourites.map((id) => stations.find((s) => s.id === id)).filter(Boolean);
+    const known = (ids) => ids.map((id) => stations.find((s) => s.id === id)).filter(Boolean);
+    const recent = known(radio.recent), favourites = known(radio.favourites);
+    if (recent.length) groups.push(make('h2', { textContent: tr('recent-stations') }), list(recent));
     groups.push(make('h2', { textContent: tr('your-stations') }),
       favourites.length ? list(favourites) : make('p', { textContent: tr('your-stations-empty') }),
       make('h2', { textContent: tr('nav-stations') }), list(stations));
@@ -320,7 +322,7 @@ function connect() {
     $('radio').hidden = false;
     $('sign-in').hidden = true;
     $('offline').hidden = true;
-    const key = JSON.stringify([radio.station, radio.favourites]);
+    const key = JSON.stringify([radio.station, radio.favourites, radio.recent]);
     if (key !== last) {
       last = key;
       drawStations();

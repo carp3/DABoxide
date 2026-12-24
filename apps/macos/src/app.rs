@@ -3,7 +3,6 @@
 use crate::kit::*;
 use crate::media::Media;
 use crate::menus::{self, Tray};
-use crate::settings::Settings;
 use crate::window::{self, MainView};
 use block2::RcBlock;
 use daboxide_core::{Appearance, Engine, Options, Preferences};
@@ -31,7 +30,6 @@ pub struct App {
     texts: RefCell<Rc<Translator>>,
     main: RefCell<Option<Rc<MainView>>>,
     menu: RefCell<Option<Retained<NSMenu>>>,
-    settings: RefCell<Option<Rc<Settings>>>,
     /// The preferences that are currently in effect.
     applied: RefCell<Option<Preferences>>,
 }
@@ -58,13 +56,6 @@ impl App {
         self.main.borrow().clone().expect("the main view exists")
     }
 
-    pub fn settings(&self) -> Rc<Settings> {
-        let mut settings = self.settings.borrow_mut();
-        settings
-            .get_or_insert_with(|| Rc::new(Settings::new(self.mtm, &self.texts())))
-            .clone()
-    }
-
     pub fn change_preferences(&self, change: impl FnOnce(&mut Preferences)) {
         let mut preferences = self.engine.state().preferences.clone();
         change(&mut preferences);
@@ -83,10 +74,6 @@ impl App {
         }
         self.tray.set_tooltip(self.mtm, &ui::summary(&state));
         self.media.update(&state);
-        let settings = self.settings.borrow().clone();
-        if let Some(settings) = settings.filter(|s| s.is_visible()) {
-            settings.update(&state, &texts);
-        }
     }
 
     fn apply(&self, preferences: &Preferences) {
@@ -121,12 +108,6 @@ impl App {
         let menu = menus::main_menu(self.mtm, &texts);
         ns_app.setMainMenu(Some(&menu));
         *self.menu.borrow_mut() = Some(menu);
-        let settings = self.settings.borrow_mut().take();
-        if let Some(old) = settings.filter(|s| s.is_visible()) {
-            // The old window is still handling the click that changed the language.
-            DispatchQueue::main().exec_async(|| app().settings().show());
-            old.close();
-        }
     }
 
     pub fn activate(&self) {
@@ -221,6 +202,7 @@ fn launch(delegate: &Delegate) {
     let mtm = delegate.mtm();
     let engine = Engine::start(Options::default());
     daboxide_web::follow(&engine);
+    daboxide_radiodns::follow(&engine);
     let window = window::create(mtm);
     window.setDelegate(Some(ProtocolObject::from_ref(delegate)));
     let created = App {
@@ -232,7 +214,6 @@ fn launch(delegate: &Delegate) {
         texts: RefCell::new(Rc::new(Translator::new(None))),
         main: RefCell::default(),
         menu: RefCell::default(),
-        settings: RefCell::default(),
         applied: RefCell::default(),
     };
     APP.with(|app| app.set(Rc::new(created)).ok());
@@ -324,7 +305,8 @@ pub fn about() {
     };
     add(
         &format!(
-            "{}\n{}\n",
+            "{}\n{}\n{}\n",
+            ui::author(&texts),
             texts.tr("about-text"),
             texts.tr("about-licence")
         ),
@@ -346,8 +328,9 @@ pub fn about() {
     }
     let options = unsafe {
         NSDictionary::<NSString, AnyObject>::from_slices(
-            &[NSAboutPanelOptionCredits],
-            &[&*credits as &AnyObject],
+            &[NSAboutPanelOptionCredits, NSAboutPanelOptionVersion],
+            // The build number would only repeat the version.
+            &[&*credits as &AnyObject, &*ns("")],
         )
     };
     unsafe {

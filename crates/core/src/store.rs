@@ -5,7 +5,6 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -13,11 +12,15 @@ pub struct Saved {
     pub preferences: Preferences,
     pub stations: Vec<StationInfo>,
     pub favourites: Vec<u32>,
+    /// The stations played last, newest first.
+    pub recent: Vec<u32>,
     pub station: Option<u32>,
     pub volume: u8,
     pub muted: bool,
     /// Best tuner gain by channel, in tenths of a dB.
     pub gains: BTreeMap<String, i32>,
+    /// When stations were last looked up online without success, in seconds since 1970.
+    pub lookups: BTreeMap<u32, u64>,
 }
 
 impl Default for Saved {
@@ -26,10 +29,12 @@ impl Default for Saved {
             preferences: Preferences::default(),
             stations: Vec::new(),
             favourites: Vec::new(),
+            recent: Vec::new(),
             station: None,
             volume: 75,
             muted: false,
             gains: BTreeMap::new(),
+            lookups: BTreeMap::new(),
         }
     }
 }
@@ -72,44 +77,9 @@ impl Store {
         self.written = Some(saved.clone());
         Ok(())
     }
-
-    fn logos(&self) -> PathBuf {
-        self.dir.join("logos")
-    }
-
-    pub fn load_logos(&self) -> BTreeMap<u32, Arc<Image>> {
-        let Ok(files) = std::fs::read_dir(self.logos()) else {
-            return BTreeMap::new();
-        };
-        files
-            .filter_map(|f| {
-                let path = f.ok()?.path();
-                let id = u32::from_str_radix(path.file_stem()?.to_str()?, 16).ok()?;
-                let mime = match path.extension()?.to_str()? {
-                    "png" => "image/png",
-                    "jpg" => "image/jpeg",
-                    _ => return None,
-                };
-                Some((id, Arc::new(Image::new(mime, std::fs::read(&path).ok()?))))
-            })
-            .collect()
-    }
-
-    pub fn save_logo(&self, station: u32, image: &Image) -> io::Result<()> {
-        std::fs::create_dir_all(self.logos())?;
-        let extension = if image.mime == "image/png" {
-            "png"
-        } else {
-            "jpg"
-        };
-        write(
-            &self.logos().join(format!("{station:04x}.{extension}")),
-            &image.data,
-        )
-    }
 }
 
-fn write(path: &Path, data: &[u8]) -> io::Result<()> {
+pub fn write(path: &Path, data: &[u8]) -> io::Result<()> {
     let temporary = path.with_extension("tmp");
     std::fs::write(&temporary, data)?;
     #[cfg(unix)]
@@ -129,6 +99,19 @@ impl Image {
             (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01B3)
         });
         Self { id, mime, data }
+    }
+
+    /// Accepts the content of a PNG or JPEG file of reasonable size.
+    #[must_use]
+    pub fn from_file(data: Vec<u8>) -> Option<Self> {
+        const MOST: usize = 4 << 20;
+        let mime = match data {
+            _ if data.len() > MOST => return None,
+            _ if data.starts_with(b"\x89PNG\r\n\x1a\n") => "image/png",
+            _ if data.starts_with(&[0xFF, 0xD8, 0xFF]) => "image/jpeg",
+            _ => return None,
+        };
+        Some(Self::new(mime, data))
     }
 }
 

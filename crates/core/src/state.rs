@@ -1,5 +1,6 @@
 //! What the interfaces show, and what they let people change.
 
+use crate::pictures::PictureSource;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -24,6 +25,11 @@ pub struct StationInfo {
     pub genre: Option<u8>,
     #[serde(default)]
     pub protection: String,
+    /// Number of the multiplex and its extended country code, or 0 if not known.
+    #[serde(default)]
+    pub ensemble_id: u16,
+    #[serde(default)]
+    pub country: u8,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -194,8 +200,17 @@ pub struct State {
     /// All known stations in alphabetical order.
     pub stations: Arc<Vec<StationInfo>>,
     pub favourites: Arc<Vec<u32>>,
+    /// The stations played last, newest first.
+    pub recent: Arc<Vec<u32>>,
+    /// The best picture of each station, by station number.
     #[serde(skip)]
     pub logos: Arc<BTreeMap<u32, Arc<Image>>>,
+    /// Where these pictures come from.
+    #[serde(skip)]
+    pub logo_sources: Arc<BTreeMap<u32, PictureSource>>,
+    /// Stations whose logo should be looked up online. Empty unless that is allowed.
+    #[serde(skip)]
+    pub logos_wanted: Arc<Vec<u32>>,
     pub volume: u8,
     pub muted: bool,
     pub scan: Option<ScanProgress>,
@@ -325,7 +340,7 @@ impl State {
         self.is_on() && !self.in_browser
     }
 
-    /// The slideshow image, or else the station's logo.
+    /// The slideshow image, or else the station's picture.
     #[must_use]
     pub fn artwork(&self) -> Option<&Arc<Image>> {
         self.image
@@ -347,6 +362,8 @@ pub struct Preferences {
     /// The hint about running in the background has been shown.
     pub background_hint_shown: bool,
     pub web: WebPreferences,
+    /// Look up missing logos through RadioDNS. Everything else works without internet.
+    pub online_logos: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -410,6 +427,8 @@ mod tests {
                 bitrate: 96,
                 genre: None,
                 protection: String::new(),
+                ensemble_id: 0,
+                country: 0,
             };
             assert_eq!(station.frequency(), Some(222_064_000));
             station.tile().initials

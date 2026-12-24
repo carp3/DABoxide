@@ -12,6 +12,7 @@ authors.workspace = true
 clap = { version = "4", features = ["derive", "env"] }
 daboxide-core = { path = "../core" }
 daboxide-i18n = { path = "../i18n" }
+daboxide-radiodns = { path = "../radiodns" }
 daboxide-web = { path = "../web" }
 serde_json = "1"
 

@@ -4,10 +4,12 @@
 //! have to put them into their system's controls.
 
 use daboxide_core::{
-    Appearance, Command, Phase, Problem, Quality, ReceiverChoice, State, StationInfo, WebStatus,
+    Appearance, Command, Phase, PictureSource, Problem, Quality, ReceiverChoice, State,
+    StationInfo, WebStatus,
 };
 use daboxide_i18n::Translator;
 
+pub const AUTHOR: &str = "Pedram Azimaei";
 pub const SOURCE_URL: &str = "https://github.com/carp3/DABoxide";
 pub const ISSUES_URL: &str = "https://github.com/carp3/DABoxide/issues";
 pub const ZADIG_URL: &str = "https://zadig.akeo.ie";
@@ -84,6 +86,45 @@ pub fn notice(state: &State, texts: &Translator) -> Option<Notice> {
         progress: None,
         button: Some((texts.tr("scan-start"), Action::Send(Command::Scan))),
     })
+}
+
+/// The stations beside the player: recent ones, then the listener's own.
+#[must_use]
+pub fn sidebar(state: &State) -> [Vec<StationInfo>; 2] {
+    [&state.recent, &state.favourites].map(|list| {
+        let known = list.iter().filter_map(|&id| state.find(id));
+        known.cloned().collect()
+    })
+}
+
+/// What can be done about a station's picture, as labels for a menu: choosing one, and
+/// removing the listener's own. A logo that the station broadcasts always has priority, so
+/// there is nothing to choose then.
+#[must_use]
+pub fn picture_menu(
+    state: &State,
+    station: u32,
+    texts: &Translator,
+) -> (Option<String>, Option<String>) {
+    let source = state.logo_sources.get(&station);
+    let choose = source != Some(&PictureSource::Logo);
+    let remove = source == Some(&PictureSource::Own);
+    (
+        choose.then(|| texts.tr("picture-choose")),
+        remove.then(|| texts.tr("picture-remove")),
+    )
+}
+
+/// The line above the list of all stations: how many were found, or how the scan is going.
+#[must_use]
+pub fn list_status(state: &State, found: usize, wanted: &str, texts: &Translator) -> String {
+    if let Some(scan) = &state.scan {
+        return texts.tr_with("scan-channel", &[("channel", scan.channel.clone().into())]);
+    }
+    if found == 0 && !wanted.is_empty() {
+        return texts.tr("search-empty");
+    }
+    texts.tr_with("station-count", &[("count", found.into())])
 }
 
 /// The "now playing" view.
@@ -440,6 +481,12 @@ pub fn appearances(texts: &Translator) -> [(Appearance, String); 3] {
     ]
 }
 
+/// Names the author, for the "About" window.
+#[must_use]
+pub fn author(texts: &Translator) -> String {
+    texts.tr_with("about-author", &[("name", AUTHOR.into())])
+}
+
 /// Steps for installing the Windows driver.
 #[must_use]
 pub fn driver_steps(texts: &Translator) -> [String; 4] {
@@ -469,6 +516,8 @@ mod tests {
             bitrate: 96,
             genre: None,
             protection: "EEP 3-A".into(),
+            ensemble_id: 0,
+            country: 0,
         };
         State {
             stations: Arc::new(vec![station(1, "BAYERN 3"), station(2, "egoFM")]),

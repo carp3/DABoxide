@@ -1,10 +1,12 @@
-//! The main window: favourites beside the player, the station list or the reception.
+//! The main window: a list of stations beside the player, all stations, the reception or
+//! the settings.
 
 use crate::app::app;
 use crate::kit::*;
-use crate::list::StationList;
-use crate::{settings, tile};
-use daboxide_core::{Command, Quality, State};
+use crate::list::{Entry, StationList};
+use crate::settings::{self, Settings};
+use crate::{pictures, tile};
+use daboxide_core::{Command, PictureSource, Quality, State, StationInfo};
 use daboxide_i18n::Translator;
 use daboxide_ui::{self as ui, Action, Symbol};
 use objc2::rc::Retained;
@@ -18,6 +20,9 @@ use std::sync::Arc;
 const TABS: &str = "tabs";
 const SETTINGS: &str = "settings";
 const ARTWORK: f64 = 240.0;
+/// The page that has no tab.
+pub const SETTINGS_PAGE: isize = 3;
+const MINI_HEIGHT: f64 = 100.0;
 
 fn toolbar_items() -> Retained<NSArray<NSString>> {
     let space = unsafe { NSToolbarFlexibleSpaceItemIdentifier };
@@ -81,8 +86,11 @@ pub struct MainView {
     split: Retained<NSSplitViewController>,
     tab: Cell<isize>,
     favourites: StationList,
-    favourites_empty: Retained<NSTextField>,
-    pages: [Retained<NSView>; 3],
+    pages: [Retained<NSView>; 4],
+    mini: MiniPlayer,
+    /// Where the list beside the pages ends, to make room for the mini player.
+    list_end: Retained<NSLayoutConstraint>,
+    pub settings: Settings,
     player: PlayerView,
     notice: NoticeView,
     stations: StationList,
@@ -121,34 +129,33 @@ pub fn create(mtm: MainThreadMarker) -> Retained<NSWindow> {
 impl MainView {
     pub fn new(mtm: MainThreadMarker, texts: &Translator, tab: isize) -> Self {
         // Favourites
-        let favourites = StationList::new(mtm, false);
-        let heading = label(mtm, &texts.tr("your-stations"));
-        style(&heading, unsafe { NSFontTextStyleSubheadline }, true);
-        secondary(&heading);
-        let favourites_empty = paragraph(mtm, &texts.tr("your-stations-empty"), 170.0);
-        secondary(&favourites_empty);
-        style(
-            &favourites_empty,
-            unsafe { NSFontTextStyleSubheadline },
-            false,
-        );
+        let favourites = StationList::new(mtm, true);
         let side = NSView::new(mtm);
-        fill(&side, &favourites.view, [28.0, 0.0, 0.0]);
-        for (view, top) in [(&heading, 8.0), (&favourites_empty, 34.0)] {
+        let mini = MiniPlayer::new(mtm, texts);
+        for view in [&*favourites.view as &NSView, &mini.view] {
             view.setTranslatesAutoresizingMaskIntoConstraints(false);
             side.addSubview(view);
-            let guide = side.safeAreaLayoutGuide();
-            view.topAnchor()
-                .constraintEqualToAnchor_constant(&guide.topAnchor(), top)
-                .setActive(true);
-            view.leadingAnchor()
-                .constraintEqualToAnchor_constant(&guide.leadingAnchor(), 18.0)
-                .setActive(true);
-            guide
-                .trailingAnchor()
-                .constraintGreaterThanOrEqualToAnchor_constant(&view.trailingAnchor(), 12.0)
-                .setActive(true);
+            NSLayoutConstraint::activateConstraints(&NSArray::from_retained_slice(&[
+                view.leadingAnchor()
+                    .constraintEqualToAnchor(&side.leadingAnchor()),
+                view.trailingAnchor()
+                    .constraintEqualToAnchor(&side.trailingAnchor()),
+            ]));
         }
+        let list_end = side
+            .bottomAnchor()
+            .constraintEqualToAnchor(&favourites.view.bottomAnchor());
+        NSLayoutConstraint::activateConstraints(&NSArray::from_retained_slice(&[
+            favourites
+                .view
+                .topAnchor()
+                .constraintEqualToAnchor(&side.topAnchor()),
+            list_end.clone(),
+            mini.view
+                .bottomAnchor()
+                .constraintEqualToAnchor(&side.bottomAnchor()),
+        ]));
+        set_height(&mini.view, MINI_HEIGHT);
 
         // Radio
         let player = PlayerView::new(mtm, texts);
@@ -158,7 +165,7 @@ impl MainView {
         center(&radio, &notice.view);
 
         // Stations
-        let stations = StationList::new(mtm, true);
+        let stations = StationList::new(mtm, false);
         let search = NSSearchField::new(mtm);
         search.setPlaceholderString(Some(&ns(&texts.tr("search-stations"))));
         search.setSendsSearchStringImmediately(true);
@@ -204,7 +211,8 @@ impl MainView {
         }
         let status = row(mtm, &[&dot, &receiver, &spacer(mtm), &reception], 6.0);
 
-        let pages = [radio, all, reception_page];
+        let settings = Settings::new(mtm, texts);
+        let pages = [radio, all, reception_page, settings.view.clone()];
         let content = NSView::new(mtm);
         for page in &pages {
             fill(&content, page, [0.0, 0.0, 33.0]);
@@ -237,7 +245,7 @@ impl MainView {
             controller
         };
         let sidebar = NSSplitViewItem::sidebarWithViewController(&controller(&side));
-        sidebar.setMinimumThickness(210.0);
+        sidebar.setMinimumThickness(236.0);
         sidebar.setMaximumThickness(300.0);
         sidebar.setCanCollapse(false);
         split.addSplitViewItem(&sidebar);
@@ -256,11 +264,10 @@ impl MainView {
                 mtm,
             )
         };
-        tabs.setSelectedSegment(tab);
+        select_tab(&tabs, tab);
         on_action(&tabs, || {
             let view = app().main();
-            view.tab.set(view.toolbar.ivars().tabs.selectedSegment());
-            app().update();
+            view.show_tab(view.toolbar.ivars().tabs.selectedSegment());
         });
         let items = Items {
             tabs,
@@ -277,8 +284,10 @@ impl MainView {
             split,
             tab: Cell::new(tab),
             favourites,
-            favourites_empty,
             pages,
+            mini,
+            list_end,
+            settings,
             player,
             notice,
             stations,
@@ -303,13 +312,22 @@ impl MainView {
         window.setToolbar(Some(&toolbar));
     }
 
+    #[cfg(feature = "tour")]
+    pub fn side_report(&self) -> String {
+        self.favourites.report()
+    }
+
     pub fn tab(&self) -> isize {
         self.tab.get()
     }
 
     pub fn show_tab(&self, tab: isize) {
-        self.tab.set(tab);
-        self.toolbar.ivars().tabs.setSelectedSegment(tab);
+        if self.tab.replace(tab) != tab {
+            // Completes what was typed, and starts the settings without a chosen field, where
+            // a stray key would change it.
+            app().window.makeFirstResponder(None);
+        }
+        select_tab(&self.toolbar.ivars().tabs, tab);
         app().update();
     }
 
@@ -317,14 +335,29 @@ impl MainView {
         for (n, page) in self.pages.iter().enumerate() {
             page.setHidden(self.tab.get() != n as isize);
         }
-        let favourites: Vec<_> = state
-            .favourites
-            .iter()
-            .filter_map(|&id| state.find(id))
-            .cloned()
-            .collect();
-        self.favourites_empty.setHidden(!favourites.is_empty());
-        self.favourites.update(state, favourites);
+        // The radio page has everything that the mini player has.
+        let small = self.tab.get() != 0 && state.current().is_some();
+        self.mini.view.setHidden(!small);
+        self.list_end
+            .setConstant(if small { MINI_HEIGHT } else { 0.0 });
+        if small {
+            self.mini.update(state, texts);
+        }
+        if self.tab.get() == SETTINGS_PAGE {
+            self.settings.update(state, texts);
+        }
+        let [recent, own] = ui::sidebar(state);
+        let mut side = Vec::new();
+        if !recent.is_empty() {
+            side.push(Entry::Heading(texts.tr("recent-stations")));
+            side.extend(recent.into_iter().map(Entry::Recent));
+        }
+        side.push(Entry::Heading(texts.tr("your-stations")));
+        if own.is_empty() {
+            side.push(Entry::Hint(texts.tr("your-stations-empty")));
+        }
+        side.extend(own.into_iter().map(Entry::Station));
+        self.favourites.update(state, side);
 
         let notice = ui::notice(state, texts);
         self.player.view.setHidden(notice.is_some());
@@ -339,14 +372,11 @@ impl MainView {
             .into_iter()
             .cloned()
             .collect();
-        let count = if found.is_empty() && !wanted.is_empty() {
-            texts.tr("search-empty")
-        } else {
-            texts.tr_with("station-count", &[("count", found.len().into())])
-        };
+        let count = ui::list_status(state, found.len(), &wanted, texts);
         set_text(&self.count, &count);
         self.scan.setEnabled(state.scan.is_none());
-        self.stations.update(state, found);
+        self.stations
+            .update(state, found.into_iter().map(Entry::Full).collect());
 
         self.signal.update(state, texts);
 
@@ -366,17 +396,187 @@ fn teal() -> Retained<NSColor> {
     colour(0x000D_7F74, 0x002D_D4BF)
 }
 
+/// Marks a tab, or none of them for the settings.
+fn select_tab(tabs: &NSSegmentedControl, tab: isize) {
+    tabs.setSelectedSegment(if tab == SETTINGS_PAGE { -1 } else { tab });
+}
+
+/// The loudspeaker button and the volume slider.
+struct Sound {
+    view: Retained<NSStackView>,
+    mute: Retained<NSButton>,
+    volume: Retained<NSSlider>,
+}
+
+impl Sound {
+    fn new(mtm: MainThreadMarker, texts: &Translator) -> Self {
+        let mute = icon_button(mtm, "speaker.wave.2.fill", 13.0, || {
+            let engine = &app().engine;
+            engine.send(Command::Mute(!engine.state().muted));
+        });
+        mute.setContentTintColor(Some(&NSColor::secondaryLabelColor()));
+        set_width(&mute, 26.0);
+        let volume = unsafe {
+            NSSlider::sliderWithValue_minValue_maxValue_target_action(
+                0.0, 0.0, 100.0, None, None, mtm,
+            )
+        };
+        let weak = objc2::rc::Weak::from_retained(&volume);
+        on_action(&volume, move || {
+            if let Some(volume) = weak.load() {
+                let value = volume.doubleValue().round() as u8;
+                app().engine.send(Command::Volume(value));
+            }
+        });
+        describe(&volume, &texts.tr("volume"));
+        let view = row(mtm, &[&mute, &volume], 6.0);
+        Self { view, mute, volume }
+    }
+
+    fn update(&self, state: &State, texts: &Translator) {
+        let speaker = if state.muted {
+            "speaker.slash.fill"
+        } else {
+            "speaker.wave.2.fill"
+        };
+        self.mute.setImage(symbol(speaker, 13.0).as_deref());
+        let label = if state.muted { "unmute" } else { "mute" };
+        describe(&self.mute, &texts.tr(label));
+        let volume = if state.muted {
+            0.0
+        } else {
+            f64::from(state.volume)
+        };
+        let dragging = NSEvent::pressedMouseButtons() != 0;
+        if !dragging && (self.volume.doubleValue() - volume).abs() > 0.6 {
+            self.volume.setDoubleValue(volume);
+        }
+    }
+}
+
+/// Shows what a button does: stop while the radio is on, and play otherwise.
+fn update_play_button(button: &NSButton, on: bool, size: f64, texts: &Translator) {
+    let icon = if on {
+        "stop.circle.fill"
+    } else {
+        "play.circle.fill"
+    };
+    button.setImage(symbol(icon, size).as_deref());
+    describe(button, &texts.tr(if on { "stop" } else { "play" }));
+}
+
+/// The current station in the corner, for the pages without the player.
+struct MiniPlayer {
+    view: Retained<NSView>,
+    /// Leads back to the player.
+    logo: Retained<NSButton>,
+    /// The station and picture that the logo shows.
+    shown: RefCell<Option<(StationInfo, Option<u64>)>>,
+    name: Retained<NSTextField>,
+    text: Retained<NSTextField>,
+    play: Retained<NSButton>,
+    sound: Sound,
+}
+
+impl MiniPlayer {
+    const LOGO: f64 = 40.0;
+    const PLAY: f64 = 28.0;
+
+    fn new(mtm: MainThreadMarker, texts: &Translator) -> Self {
+        let logo = icon_button(mtm, "", 1.0, || app().main().show_tab(0));
+        logo.setImageScaling(NSImageScaling::ScaleProportionallyUpOrDown);
+        describe(&logo, &texts.tr("nav-radio"));
+        set_width(&logo, Self::LOGO);
+        set_height(&logo, Self::LOGO);
+        round_corners(&logo, 8.0);
+        let name = label(mtm, "");
+        style(&name, unsafe { NSFontTextStyleHeadline }, false);
+        let text = label(mtm, "");
+        style(&text, unsafe { NSFontTextStyleSubheadline }, false);
+        secondary(&text);
+        let lines = column(mtm, &[&name, &text], 1.0, NSLayoutAttribute::Leading);
+        let play = icon_button(mtm, "play.circle.fill", Self::PLAY, || {
+            app().engine.send(Command::Toggle);
+        });
+        play.setContentTintColor(Some(&orange()));
+        set_width(&play, 34.0);
+        let top = row(mtm, &[&logo, &lines, &spacer(mtm), &play], 9.0);
+        let sound = Sound::new(mtm, texts);
+        let all = column(mtm, &[&top, &sound.view], 7.0, NSLayoutAttribute::Leading);
+        for line in [&top, &sound.view] {
+            line.widthAnchor()
+                .constraintEqualToAnchor(&all.widthAnchor())
+                .setActive(true);
+        }
+        let view = NSView::new(mtm);
+        let line = separator(mtm);
+        line.setTranslatesAutoresizingMaskIntoConstraints(false);
+        all.setTranslatesAutoresizingMaskIntoConstraints(false);
+        view.addSubview(&line);
+        view.addSubview(&all);
+        NSLayoutConstraint::activateConstraints(&NSArray::from_retained_slice(&[
+            line.topAnchor().constraintEqualToAnchor(&view.topAnchor()),
+            line.leadingAnchor()
+                .constraintEqualToAnchor(&view.leadingAnchor()),
+            line.trailingAnchor()
+                .constraintEqualToAnchor(&view.trailingAnchor()),
+            all.topAnchor()
+                .constraintEqualToAnchor_constant(&view.topAnchor(), 11.0),
+            all.leadingAnchor()
+                .constraintEqualToAnchor_constant(&view.leadingAnchor(), 14.0),
+            view.trailingAnchor()
+                .constraintEqualToAnchor_constant(&all.trailingAnchor(), 14.0),
+        ]));
+        Self {
+            view,
+            logo,
+            shown: RefCell::default(),
+            name,
+            text,
+            play,
+            sound,
+        }
+    }
+
+    fn update(&self, state: &State, texts: &Translator) {
+        let Some(station) = state.current() else {
+            return;
+        };
+        let player = ui::player(state, texts);
+        set_text(&self.name, &player.name);
+        let text = if player.title.is_empty() {
+            &player.subtitle
+        } else {
+            &player.title
+        };
+        set_text(&self.text, text);
+        self.text.setToolTip(Some(&ns(text)));
+        update_play_button(&self.play, player.on, Self::PLAY, texts);
+        self.sound.update(state, texts);
+        let logo = state.logos.get(&station.id).map(|l| l.id);
+        let shown = Some((station.clone(), logo));
+        if *self.shown.borrow() != shown {
+            let image = tile::station(state, station, Self::LOGO);
+            // Buttons draw images at their own size.
+            image.setSize(NSSize::new(Self::LOGO, Self::LOGO));
+            self.logo.setImage(Some(&image));
+            *self.shown.borrow_mut() = shown;
+        }
+    }
+}
+
 struct PlayerView {
     view: Retained<NSStackView>,
     artwork: Retained<NSImageView>,
     /// What the artwork shows, to change it only when needed.
     shown: RefCell<String>,
+    /// What its menu was made for: station, favourite and source of the picture.
+    menu: Cell<Option<(u32, bool, Option<PictureSource>)>>,
     name: Retained<NSTextField>,
     title: Retained<NSTextField>,
     subtitle: Retained<NSTextField>,
     buttons: [Retained<NSButton>; 4],
-    mute: Retained<NSButton>,
-    volume: Retained<NSSlider>,
+    sound: Sound,
     details: Vec<(Retained<NSTextField>, Retained<NSTextField>)>,
 }
 
@@ -431,24 +631,8 @@ impl PlayerView {
         set_width(&play, 60.0);
         let controls = row(mtm, &[&balance, &previous, &play, &next, &heart], 14.0);
 
-        let mute = icon_button(mtm, "speaker.wave.2.fill", 13.0, || {
-            let engine = &app().engine;
-            engine.send(Command::Mute(!engine.state().muted));
-        });
-        mute.setContentTintColor(Some(&NSColor::secondaryLabelColor()));
-        set_width(&mute, 26.0);
-        let volume = unsafe {
-            NSSlider::sliderWithValue_minValue_maxValue_target_action(
-                0.0, 0.0, 100.0, None, None, mtm,
-            )
-        };
-        on_action(&volume, || {
-            let value = app().main().player.volume.doubleValue();
-            app().engine.send(Command::Volume(value.round() as u8));
-        });
-        describe(&volume, &texts.tr("volume"));
-        set_width(&volume, 210.0);
-        let sound = row(mtm, &[&mute, &volume], 6.0);
+        let sound = Sound::new(mtm, texts);
+        set_width(&sound.volume, 210.0);
 
         let details: Vec<_> = (0..4)
             .map(|_| {
@@ -468,7 +652,13 @@ impl PlayerView {
         let view = column(
             mtm,
             &[
-                &artwork, &name, &title, &subtitle, &controls, &sound, &facts,
+                &artwork,
+                &name,
+                &title,
+                &subtitle,
+                &controls,
+                &sound.view,
+                &facts,
             ],
             6.0,
             NSLayoutAttribute::CenterX,
@@ -476,17 +666,17 @@ impl PlayerView {
         view.setCustomSpacing_afterView(18.0, &artwork);
         view.setCustomSpacing_afterView(24.0, &subtitle);
         view.setCustomSpacing_afterView(20.0, &controls);
-        view.setCustomSpacing_afterView(22.0, &sound);
+        view.setCustomSpacing_afterView(22.0, &sound.view);
         Self {
             view,
             artwork,
             shown: RefCell::default(),
+            menu: Cell::default(),
             name,
             title,
             subtitle,
             buttons: [previous, play, next, heart],
-            mute,
-            volume,
+            sound,
             details,
         }
     }
@@ -502,13 +692,7 @@ impl PlayerView {
         for button in &self.buttons {
             button.setEnabled(state.current().is_some());
         }
-        let main = if player.on {
-            "stop.circle.fill"
-        } else {
-            "play.circle.fill"
-        };
-        play.setImage(symbol(main, 52.0).as_deref());
-        describe(play, &texts.tr(if player.on { "stop" } else { "play" }));
+        update_play_button(play, player.on, 52.0, texts);
         heart.setImage(
             symbol(
                 if player.favourite {
@@ -523,25 +707,7 @@ impl PlayerView {
         heart.setContentTintColor(player.favourite.then(orange).as_deref());
         describe(heart, &ui::favourite_label(player.favourite, texts));
 
-        let speaker = if state.muted {
-            "speaker.slash.fill"
-        } else {
-            "speaker.wave.2.fill"
-        };
-        self.mute.setImage(symbol(speaker, 13.0).as_deref());
-        describe(
-            &self.mute,
-            &texts.tr(if state.muted { "unmute" } else { "mute" }),
-        );
-        let volume = if state.muted {
-            0.0
-        } else {
-            f64::from(state.volume)
-        };
-        let dragging = NSEvent::pressedMouseButtons() != 0;
-        if !dragging && (self.volume.doubleValue() - volume).abs() > 0.6 {
-            self.volume.setDoubleValue(volume);
-        }
+        self.sound.update(state, texts);
 
         for (n, (key, value)) in self.details.iter().enumerate() {
             let (k, v) = player.details.get(n).cloned().unwrap_or_default();
@@ -560,8 +726,21 @@ impl PlayerView {
             let image = state
                 .artwork()
                 .and_then(|i| picture(&i.data))
+                .map(|i| tile::rounded(i, ARTWORK, 14.0))
                 .or_else(|| station.map(|s| tile::station(state, s, ARTWORK)));
             self.artwork.setImage(image.as_deref());
+        }
+        // A right click offers the same as in the lists.
+        let menu = station.map(|s| {
+            (
+                s.id,
+                player.favourite,
+                state.logo_sources.get(&s.id).copied(),
+            )
+        });
+        if self.menu.replace(menu) != menu {
+            let menu = station.map(|s| pictures::station_menu(s.id));
+            unsafe { self.artwork.setMenu(menu.as_deref()) };
         }
     }
 }

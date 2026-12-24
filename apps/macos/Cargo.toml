@@ -21,6 +21,7 @@ block2 = "0.6"
 daboxide-core = { path = "../../crates/core" }
 daboxide-i18n = { path = "../../crates/i18n" }
 daboxide-ui = { path = "../../crates/ui" }
+daboxide-radiodns = { path = "../../crates/radiodns" }
 daboxide-web = { path = "../../crates/web" }
 dispatch2 = "0.3"
 objc2 = "0.6"

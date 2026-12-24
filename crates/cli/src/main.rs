@@ -294,6 +294,7 @@ impl Radio {
         if !config.address.ip().is_loopback() && config.password.is_empty() {
             println!("{}", self.texts.tr("web-open-warning"));
         }
+        daboxide_radiodns::follow(&self.engine);
         println!("{}", self.texts.tr("cli-stop-hint"));
         loop {
             std::thread::park();
@@ -393,6 +394,8 @@ mod tests {
                 bitrate: 88,
                 genre: None,
                 protection: String::new(),
+                ensemble_id: 0,
+                country: 0,
             })
             .collect();
         let id = |wanted| find(&stations, wanted).map(|s| s.id);

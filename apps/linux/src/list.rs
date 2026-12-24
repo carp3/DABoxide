@@ -1,4 +1,4 @@
-//! A list of stations: the favourites, or all of them.
+//! A list of stations: the recent ones, the favourites, or all of them.
 
 use crate::app::app;
 use crate::tile::Picture;
@@ -16,10 +16,18 @@ struct Row {
     heart: Option<gtk::Button>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Favourites,
+    /// With a heart, to make a station a favourite.
+    Recent,
+    /// With channel, data rate and a heart.
+    All,
+}
+
 pub struct StationList {
     pub view: gtk::ListBox,
-    /// Shows channel, data rate and a heart as well.
-    detailed: bool,
+    kind: Kind,
     rows: RefCell<Vec<Row>>,
     stations: Rc<RefCell<Vec<StationInfo>>>,
 }
@@ -34,7 +42,8 @@ fn line(text: &str, classes: &[&str]) -> gtk::Label {
 }
 
 impl StationList {
-    pub fn new(detailed: bool) -> Self {
+    pub fn new(kind: Kind) -> Self {
+        let detailed = kind == Kind::All;
         let view = gtk::ListBox::builder()
             .selection_mode(if detailed {
                 gtk::SelectionMode::None
@@ -61,13 +70,20 @@ impl StationList {
         });
         Self {
             view,
-            detailed,
+            kind,
             rows: RefCell::default(),
             stations,
         }
     }
 
-    pub fn update(&self, state: &State, stations: Vec<StationInfo>, texts: &Translator) {
+    /// Shows these stations. `mark` is the one to highlight in the sidebar.
+    pub fn update(
+        &self,
+        state: &State,
+        stations: Vec<StationInfo>,
+        mark: Option<u32>,
+        texts: &Translator,
+    ) {
         if *self.stations.borrow() != stations {
             self.view.remove_all();
             let rows: Vec<Row> = stations.iter().map(|s| self.row(s)).collect();
@@ -84,8 +100,8 @@ impl StationList {
                 show_heart(heart, state.is_favourite(station.id), texts);
             }
         }
-        if !self.detailed {
-            let current = stations.iter().position(|s| state.station == Some(s.id));
+        if self.kind != Kind::All {
+            let current = stations.iter().position(|s| mark == Some(s.id));
             let row = current.map(|n| &rows[n].row);
             if self.view.selected_row().as_ref() != row {
                 self.view.select_row(row);
@@ -105,13 +121,15 @@ impl StationList {
         content.set_margin_bottom(7);
         content.append(&picture.view);
         content.append(&names);
-        let heart = self.detailed.then(|| {
+        if self.kind == Kind::All {
             content.set_margin_start(12);
             content.set_margin_end(6);
             let facts = format!("{} · {} kbit/s", station.channel, station.bitrate);
             let facts = line(&facts, &["caption", "dim-label", "numeric"]);
             facts.set_ellipsize(EllipsizeMode::None);
             content.append(&facts);
+        }
+        let heart = (self.kind != Kind::Favourites).then(|| {
             let heart = gtk::Button::builder()
                 .valign(gtk::Align::Center)
                 .css_classes(["flat", "circular"])
@@ -126,6 +144,8 @@ impl StationList {
         });
         let row = gtk::ListBoxRow::builder().child(&content).build();
         row.update_property(&[gtk::accessible::Property::Label(&station.name)]);
+        let id = station.id;
+        crate::pictures::add_menu(&row, move || Some(id));
         Row {
             row,
             picture,

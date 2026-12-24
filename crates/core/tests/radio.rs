@@ -85,6 +85,14 @@ fn scan_play_and_remember() {
     wait(&engine, "next station", |s| {
         s.station != Some(0x1001) && s.phase == Phase::Playing
     });
+    // The last slide is there again at once, but it is no logo.
+    let slide = state.image.as_ref().map(|i| i.id);
+    engine.send(Command::Play(Some(0x1001)));
+    let state = wait(&engine, "first station", |s| {
+        s.station == Some(0x1001) && s.phase == Phase::Playing
+    });
+    assert_eq!(state.image.as_ref().map(|i| i.id), slide);
+    assert_ne!(state.logos.get(&0x1001).map(|i| i.id), slide);
     engine.send(Command::Play(Some(0x1002)));
     engine.send(Command::Favourite(0x1003, true));
     engine.send(Command::Volume(40));
@@ -99,6 +107,9 @@ fn scan_play_and_remember() {
     assert_eq!(state.station, Some(0x1002));
     assert_eq!((state.stations.len(), state.volume), (3, 40));
     assert_eq!(*state.favourites, [0x1003]);
+    let mut recent = state.recent.to_vec();
+    recent.sort_unstable();
+    assert_eq!(recent, [0x1001, 0x1002]);
     assert_eq!(state.logos.len(), 2);
 }
 
@@ -119,4 +130,41 @@ fn explains_a_missing_helper() {
         s.problem == Some(Problem::Installation)
     });
     assert!(state.scan.is_none());
+}
+
+#[test]
+fn plays_in_the_middle_of_a_scan() {
+    let setup = Setup::new("interrupt");
+    let engine = setup.engine();
+    engine.send(Command::Scan);
+    wait(&engine, "scan to start", |s| s.phase == Phase::Scanning);
+    wait(&engine, "scan to end", |s| s.phase == Phase::Stopped);
+    // Before, on and after the channel of the station, which is number 27.
+    for done in [2, 27, 29] {
+        engine.send(Command::Scan);
+        wait(&engine, "the channel", |s| {
+            s.scan.as_ref().is_some_and(|s| s.done >= done)
+        });
+        engine.send(Command::Play(Some(0x1003)));
+        let state = wait(&engine, "sound", |s| s.phase == Phase::Playing);
+        assert!(state.scan.is_none());
+        assert_eq!(state.stations.len(), 3);
+    }
+}
+
+#[test]
+fn scans_from_the_channel_that_is_playing() {
+    let setup = Setup::new("same");
+    // The first channel of a scan.
+    let signals = setup.dir.join("signals");
+    std::fs::rename(signals.join("11D.iq"), signals.join("5A.iq")).unwrap();
+    let engine = setup.engine();
+    for _ in 0..2 {
+        engine.send(Command::Scan);
+        wait(&engine, "scan to start", |s| s.phase == Phase::Scanning);
+        let state = wait(&engine, "scan to end", |s| s.phase == Phase::Stopped);
+        assert_eq!(state.stations.len(), 3);
+        engine.send(Command::Play(Some(0x1003)));
+        wait(&engine, "sound", |s| s.phase == Phase::Playing);
+    }
 }

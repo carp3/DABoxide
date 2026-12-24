@@ -2,7 +2,7 @@
 //!
 //! Reads one instruction per line from standard input: `tab N`, `settings`, `about`,
 //! `close`, `tray`, `menu`, `space`, `language CODE`, `look light|dark`, `play NAME`,
-//! `wait MS`, `state`, `shot FILE` (all visible windows) and `quit`.
+//! `picture NAME=FILE`, `wait MS`, `state`, `side`, `shot FILE` (all visible windows) and `quit`.
 
 use crate::app::app;
 use crate::kit::ns;
@@ -67,6 +67,21 @@ fn run(line: &str) {
             let station = state.stations.iter().find(|s| s.name == rest).map(|s| s.id);
             app.engine.send(Command::Play(station));
         }
+        "picture" => {
+            // `picture NAME=FILE`, or nothing after the sign to remove it.
+            let (name, file) = rest.split_once('=').unwrap_or((rest, ""));
+            let data = std::fs::read(file).ok();
+            let image = data.and_then(|d| crate::kit::picture(&d));
+            let image = image.and_then(|i| crate::pictures::shrink(&i));
+            println!("picture: {image:?}");
+            let state = app.engine.state();
+            if let Some(station) = state.stations.iter().find(|s| s.name == name) {
+                app.engine.send(Command::Picture(station.id, image));
+                for item in crate::pictures::station_menu(station.id).itemArray() {
+                    println!("station menu: {}", item.title());
+                }
+            }
+        }
         "state" => {
             let s = app.engine.state();
             println!(
@@ -77,6 +92,7 @@ fn run(line: &str) {
                 app.window.isVisible()
             );
         }
+        "side" => println!("side: {}", app.main().side_report()),
         "shot" => {
             for (n, window) in ns_app
                 .windows()

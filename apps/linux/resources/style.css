@@ -10,6 +10,10 @@
 .heart-on { color: @accent_color; }
 .nowplaying { min-width: 32px; min-height: 32px; -gtk-icon-size: 18px; }
 
+.section { padding: 12px 18px 2px 18px; font-size: 0.85em; }
+.mini { padding: 6px 10px 6px 8px; border-top: 1px solid alpha(currentColor, 0.15); }
+.mini-station { padding: 4px 6px; }
+
 .statusline { padding: 6px 14px; font-size: 0.85em; }
 .dot { min-width: 8px; min-height: 8px; border-radius: 4px; background: alpha(currentColor, 0.3); }
 .dot.on { background: #0d7f74; }

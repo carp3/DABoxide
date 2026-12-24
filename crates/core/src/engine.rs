@@ -5,6 +5,7 @@ use crate::gain::{self, Search, Step};
 use crate::leveller::Leveller;
 use crate::output::{Output, RATE};
 use crate::paths::Paths;
+use crate::pictures::{PictureSource, Pictures};
 use crate::scan::{self, Scan};
 use crate::source::{Backlog, Device, Source, SourceEvent, Watcher};
 use crate::state::{
@@ -33,6 +34,11 @@ const PATIENCE: Duration = Duration::from_secs(4);
 /// Reception this many dB below the best seen makes a new gain search worthwhile.
 const FADED: f32 = 4.0;
 
+/// How many stations count as recent.
+const RECENT: usize = 5;
+/// How long to wait before looking up a station again that was not found online.
+const LOOKUP_AGAIN: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+
 /// Something an interface wants done.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
@@ -54,6 +60,10 @@ pub enum Command {
     WebStatus(WebStatus),
     /// Tries again after a problem.
     Retry,
+    /// Sets or removes the listener's own picture for a station.
+    Picture(u32, Option<Image>),
+    /// The result of looking up a station's logo online.
+    OnlineLogo(u32, Option<Image>),
 }
 
 /// Where a command comes from. The radio plays in one place only: the computer's
@@ -217,6 +227,7 @@ struct Radio {
     store: Store,
     saved: Saved,
     unsaved: Option<Instant>,
+    pictures: Pictures,
 
     source: Option<Source>,
     /// Tells events of the current source from those of an earlier one.
@@ -255,16 +266,17 @@ impl Radio {
             station: saved.station,
             stations: Arc::new(saved.stations.clone()),
             favourites: Arc::new(saved.favourites.clone()),
-            logos: Arc::new(store.load_logos()),
+            recent: Arc::new(saved.recent.clone()),
             volume: saved.volume,
             muted: saved.muted,
             in_browser: !options.sound,
             preferences: saved.preferences.clone(),
             ..State::default()
         };
+        let pictures = Pictures::load(&options.paths.data);
         let output = Output::new(options.sound);
         output.set_volume(state.volume, state.muted);
-        Self {
+        let mut radio = Self {
             options,
             sender,
             shared,
@@ -272,6 +284,7 @@ impl Radio {
             store,
             saved,
             unsaved: None,
+            pictures,
             source: None,
             generation: 0,
             backlog: Backlog::default(),
@@ -295,7 +308,9 @@ impl Radio {
             deserted: None,
             changed: true,
             published: Instant::now(),
-        }
+        };
+        radio.show_pictures();
+        radio
     }
 
     fn run(&mut self, messages: &Receiver<Message>) {
@@ -374,6 +389,7 @@ impl Radio {
         self.saved.preferences = self.state.preferences.clone();
         self.saved.stations = self.state.stations.to_vec();
         self.saved.favourites = self.state.favourites.to_vec();
+        self.saved.recent = self.state.recent.to_vec();
         self.saved.station = self.state.station;
         self.saved.volume = self.state.volume;
         self.saved.muted = self.state.muted;
@@ -480,7 +496,11 @@ impl Radio {
             }
             Command::Preferences(preferences) => {
                 let receiver = preferences.receiver != self.state.preferences.receiver;
+                if preferences.online_logos && !self.state.preferences.online_logos {
+                    self.saved.lookups.clear();
+                }
                 self.state.preferences = preferences;
+                self.want_logos();
                 self.touch();
                 if receiver {
                     let on = self.state.is_on();
@@ -491,6 +511,19 @@ impl Radio {
                         self.play(self.state.station);
                     }
                 }
+            }
+            Command::Picture(id, image) => {
+                self.pictures.set(id, PictureSource::Own, image);
+                self.show_pictures();
+            }
+            Command::OnlineLogo(id, image) => {
+                if image.is_none() {
+                    self.saved.lookups.insert(id, now());
+                } else {
+                    self.pictures.set(id, PictureSource::Online, image);
+                }
+                self.touch();
+                self.show_pictures();
             }
             Command::WebStatus(status) => {
                 self.state.web = status;
@@ -545,6 +578,8 @@ impl Radio {
         self.state.station = Some(info.id);
         self.state.phase = Phase::Connecting;
         self.clear_programme();
+        // Until the station sends its next one.
+        self.state.image = self.pictures.slide(info.id).map(Arc::new);
         self.output.clear();
         self.audio = audio::Decoder::default();
         self.leveller = Leveller::default();
@@ -627,7 +662,37 @@ impl Radio {
             self.state.station = stations.first().map(|s| s.id);
         }
         self.state.stations = Arc::new(stations);
+        self.want_logos();
         self.touch();
+    }
+
+    /// Publishes the best pictures after a change.
+    fn show_pictures(&mut self) {
+        self.state.logos = Arc::new(self.pictures.best());
+        self.state.logo_sources = Arc::new(self.pictures.sources());
+        self.want_logos();
+        self.changed = true;
+    }
+
+    /// Lists the stations to look up online, if the listener allows that.
+    fn want_logos(&mut self) {
+        let recently = now().saturating_sub(LOOKUP_AGAIN.as_secs());
+        let wanted = |s: &&crate::StationInfo| {
+            s.country != 0
+                && s.ensemble_id != 0
+                && !self.state.logo_sources.contains_key(&s.id)
+                && self.saved.lookups.get(&s.id).is_none_or(|&t| t < recently)
+        };
+        let wanted: Vec<u32> = if self.state.preferences.online_logos {
+            let stations = self.state.stations.iter();
+            stations.filter(wanted).map(|s| s.id).collect()
+        } else {
+            Vec::new()
+        };
+        if *self.state.logos_wanted != wanted {
+            self.state.logos_wanted = Arc::new(wanted);
+            self.changed = true;
+        }
     }
 
     fn tune(&mut self, channel: channels::Channel) {
@@ -823,7 +888,11 @@ impl Radio {
                 self.changed = true;
             }
             Event::Image { kind, image } => {
-                self.state.image = Some(Arc::new(Image::new(mime(kind), image.data)));
+                let slide = Image::new(mime(kind), image.data);
+                if let Some(station) = self.state.station {
+                    self.pictures.set_slide(station, &slide);
+                }
+                self.state.image = Some(Arc::new(slide));
                 self.changed = true;
             }
             Event::Logo {
@@ -833,12 +902,11 @@ impl Radio {
                 ..
             } => {
                 let image = Image::new(mime(kind), data);
-                let known = self.state.logos.get(&service);
+                let known = self.pictures.get(service, PictureSource::Logo);
                 // Several sizes may be sent: keep the largest.
                 if known.is_none_or(|k| k.id != image.id && k.data.len() <= image.data.len()) {
-                    let _ = self.store.save_logo(service, &image);
-                    Arc::make_mut(&mut self.state.logos).insert(service, Arc::new(image));
-                    self.changed = true;
+                    self.pictures.set(service, PictureSource::Logo, Some(image));
+                    self.show_pictures();
                 }
             }
         }
@@ -865,11 +933,14 @@ impl Radio {
                 let genre = new.genre.or(known.genre);
                 *known = crate::StationInfo {
                     genre,
+                    ensemble_id: new.ensemble_id.max(known.ensemble_id),
+                    country: new.country.max(known.country),
                     ..new.clone()
                 };
             }
         }
         scan::sort(stations);
+        self.want_logos();
         self.touch();
     }
 
@@ -903,11 +974,14 @@ impl Radio {
             _ => Quality::Poor,
         };
         // 4 dB is hopeless, 18 dB is perfect.
-        shown.meter = if snr.is_some() {
-            ((self.snr - 4.0) / 14.0).clamp(0.03, 1.0)
-        } else {
-            0.0
+        // Gaps in the sound count more than a strong signal.
+        let most = match shown.quality {
+            Quality::Good => 1.0,
+            Quality::Fair => 0.66,
+            Quality::Poor => 0.33,
+            Quality::None => 0.0,
         };
+        shown.meter = ((self.snr - 4.0) / 14.0).max(0.03).min(most);
         // Meters do not need all ten frames per second.
         self.changed |= self.published.elapsed() > Duration::from_millis(240);
 
@@ -1001,8 +1075,31 @@ impl Radio {
         if phase != self.state.phase {
             self.state.phase = phase;
             self.changed = true;
+            if phase == Phase::Playing {
+                self.remember_station();
+            }
         }
     }
+
+    /// Puts the station on top of the recent ones, once it can really be heard.
+    fn remember_station(&mut self) {
+        let Some(id) = self.state.station else { return };
+        if self.state.recent.first() == Some(&id) {
+            return;
+        }
+        let mut recent = self.state.recent.to_vec();
+        recent.retain(|&r| r != id);
+        recent.insert(0, id);
+        recent.truncate(RECENT);
+        self.state.recent = Arc::new(recent);
+        self.touch();
+    }
+}
+
+/// Seconds since 1970.
+fn now() -> u64 {
+    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    since.map_or(0, |d| d.as_secs())
 }
 
 /// Passes sound on to a listener. Returns true if it has left.

@@ -1,7 +1,8 @@
-//! The settings window. Changes apply at once.
+//! The settings page of the main window. Changes apply at once.
 
 use crate::app::app;
 use crate::kit::*;
+use crate::window;
 use daboxide_core::{ReceiverChoice, State, WebStatus};
 use daboxide_i18n::Translator;
 use daboxide_ui as ui;
@@ -13,10 +14,11 @@ use std::cell::RefCell;
 use std::sync::Arc;
 
 pub struct Settings {
-    window: Retained<NSWindow>,
+    pub view: Retained<NSView>,
     language: Retained<NSPopUpButton>,
     appearance: Retained<NSPopUpButton>,
     background: Retained<NSButton>,
+    logos: Retained<NSButton>,
     receiver: Retained<NSPopUpButton>,
     receivers: RefCell<Vec<(ReceiverChoice, String)>>,
     address: Retained<NSTextField>,
@@ -28,8 +30,11 @@ pub struct Settings {
     open: Retained<NSButton>,
 }
 
+/// Opens the settings page.
 pub fn show() {
-    app().settings().show();
+    let app = app();
+    app.show_window();
+    app.main().show_tab(window::SETTINGS_PAGE);
 }
 
 fn popup(
@@ -111,8 +116,15 @@ impl Settings {
             app().change_preferences(|p| p.quit_on_close = !on);
         });
 
+        let logos = checkbox(mtm, &t("online-logos"), |on| {
+            app().change_preferences(|p| p.online_logos = on);
+        });
+        let logos_text = paragraph(mtm, &t("online-logos-text"), 280.0);
+        style(&logos_text, unsafe { NSFontTextStyleSubheadline }, false);
+        secondary(&logos_text);
+
         let receiver = popup(mtm, &[], |n| {
-            let choice = app().settings().receivers.borrow().get(n).cloned();
+            let choice = app().main().settings.receivers.borrow().get(n).cloned();
             if let Some((choice, _)) = choice {
                 app().change_preferences(|p| p.receiver = choice);
             }
@@ -132,7 +144,7 @@ impl Settings {
             if let Some(port) = text.parse().ok().filter(|p| *p != 0) {
                 app().change_preferences(|p| p.web.port = port);
             }
-            app().settings().refresh();
+            app().update();
         });
         let access = popup(
             mtm,
@@ -161,10 +173,12 @@ impl Settings {
                 .into_super()
         };
         let grid = NSGridView::gridViewWithNumberOfColumns_rows(2, 0, mtm);
-        let rows: [(Retained<NSView>, &NSView); 11] = [
+        let rows: [(Retained<NSView>, &NSView); 13] = [
             (name("language"), &language),
             (name("appearance"), &appearance),
             (empty(), &background),
+            (empty(), &logos),
+            (empty(), &logos_text),
             (name("receiver"), &receiver),
             (name("receiver-address"), &address),
             (empty(), &web),
@@ -177,7 +191,7 @@ impl Settings {
         for (n, (key, control)) in rows.iter().enumerate() {
             let line = grid.addRowWithViews(&NSArray::from_slice(&[&**key, *control]));
             // Groups: general, receiver and web server.
-            if matches!(n, 3 | 5) {
+            if matches!(n, 5 | 7) {
                 line.setTopPadding(18.0);
             }
         }
@@ -188,20 +202,13 @@ impl Settings {
             .setXPlacement(NSGridCellPlacement::Trailing);
 
         let view = NSView::new(mtm);
-        fill(&view, &grid, [22.0, 30.0, 24.0]);
-        set_direction(&view, texts.language().rtl);
-        let controller = NSViewController::new(mtm);
-        controller.setView(&view);
-        let window = NSWindow::windowWithContentViewController(&controller);
-        window.setStyleMask(NSWindowStyleMask::Titled | NSWindowStyleMask::Closable);
-        window.setTitle(&ns(&t("nav-settings")));
-        unsafe { window.setReleasedWhenClosed(false) };
-        window.center();
+        center(&view, &grid);
         Self {
-            window,
+            view,
             language,
             appearance,
             background,
+            logos,
             receiver,
             receivers: RefCell::default(),
             address,
@@ -212,27 +219,6 @@ impl Settings {
             status,
             open,
         }
-    }
-
-    pub fn show(&self) {
-        self.refresh();
-        self.window.makeKeyAndOrderFront(None);
-        // Do not start in the port field, where a stray key would change it.
-        self.window.makeFirstResponder(None);
-        app().activate();
-    }
-
-    pub fn is_visible(&self) -> bool {
-        self.window.isVisible()
-    }
-
-    pub fn close(&self) {
-        self.window.orderOut(None);
-    }
-
-    fn refresh(&self) {
-        let app = app();
-        self.update(&app.engine.state(), &app.texts());
     }
 
     pub fn update(&self, state: &Arc<State>, texts: &Translator) {
@@ -266,6 +252,7 @@ impl Settings {
                 .position(|a| a.0 == p.appearance),
         );
         check(&self.background, !p.quit_on_close);
+        check(&self.logos, p.online_logos);
 
         let receivers = ui::receivers(state, texts);
         if *self.receivers.borrow() != receivers {

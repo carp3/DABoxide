@@ -69,5 +69,8 @@ fn explain() {
     dialog.connect_response(Some("copy"), move |dialog, _| {
         dialog.clipboard().set_text(&commands);
     });
+    dialog.set_default_response(Some("copy"));
     dialog.present(Some(&app.window));
+    // The text gets the focus first, which would mark all of it.
+    glib::idle_add_local_once(move || text.select_region(0, 0));
 }

@@ -5,6 +5,7 @@ nav-signal = Signal
 nav-settings = Settings
 
 # Player
+recent-stations = Recent
 your-stations = Your stations
 your-stations-empty = Tap the heart on a station to keep it here.
 play = Play
@@ -26,6 +27,8 @@ in-browser = Playing in a web browser
 in-browser-text = Press play to listen here instead.
 no-station = Choose a station to listen
 station-artwork = Picture sent by { $station }
+picture-choose = Choose picture…
+picture-remove = Remove picture
 
 # Finding stations
 scan-start = Find stations
@@ -77,6 +80,8 @@ appearance = Appearance
 appearance-light = Light
 appearance-dark = Dark
 keep-playing = Keep playing when the window is closed
+online-logos = Look up missing station logos online
+online-logos-text = Uses RadioDNS, the broadcasters’ own directory. Everything else works without internet.
 receiver-network = Network receiver
 receiver-address = Address
 receiver-address-hint = The address of an rtl_tcp server, such as 192.168.1.20:1234
@@ -107,6 +112,7 @@ web-disconnected = Lost the connection to DABoxide. Trying again…
 # About
 about = About
 about-text = Digital radio for your computer
+about-author = by { $name }
 about-version = Version { $version }
 about-licence = Free and open source, under the Mozilla Public License 2.0
 about-source = Source code

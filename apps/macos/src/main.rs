@@ -11,6 +11,8 @@ mod media;
 #[cfg(target_os = "macos")]
 mod menus;
 #[cfg(target_os = "macos")]
+mod pictures;
+#[cfg(target_os = "macos")]
 mod settings;
 #[cfg(target_os = "macos")]
 mod tile;

@@ -1,7 +1,9 @@
-//! The main window: favourites beside the player, the station list or the reception.
+//! The main window: a list of stations beside the player, all stations, the reception or
+//! the settings.
 
 use crate::app::app;
-use crate::list::{StationList, show_heart};
+use crate::list::{Kind, StationList, show_heart};
+use crate::settings::Settings;
 use crate::tile::Picture;
 use adw::prelude::*;
 use daboxide_core::{Command, Quality, State};
@@ -17,12 +19,20 @@ const TABS: [(&str, &str, &str); 3] = [
     ("signal", "nav-signal", "daboxide-antenna-symbolic"),
 ];
 
+/// The page that has no tab.
+pub const SETTINGS: &str = "settings";
+
 pub struct MainView {
     pub root: adw::BreakpointBin,
     split: adw::NavigationSplitView,
     tabs: adw::ViewStack,
+    recent: StationList,
+    recent_title: gtk::Label,
     favourites: StationList,
     favourites_empty: gtk::Label,
+    /// Below the sidebar, and below the page on narrow screens.
+    minis: [MiniPlayer; 2],
+    settings: Settings,
     radio: gtk::Stack,
     player: PlayerView,
     notice: NoticeView,
@@ -76,8 +86,17 @@ fn scrolled(child: &impl IsA<gtk::Widget>) -> gtk::ScrolledWindow {
 
 impl MainView {
     pub fn new(texts: &Translator, tab: &str) -> Self {
-        // Favourites
-        let favourites = StationList::new(false);
+        // Recent stations and favourites
+        let heading = |key: &str| {
+            gtk::Label::builder()
+                .label(texts.tr(key))
+                .css_classes(["heading", "dim-label", "section"])
+                .xalign(0.0)
+                .build()
+        };
+        let recent = StationList::new(Kind::Recent);
+        let recent_title = heading("recent-stations");
+        let favourites = StationList::new(Kind::Favourites);
         let favourites_empty = gtk::Label::builder()
             .label(texts.tr("your-stations-empty"))
             .css_classes(["dim-label"])
@@ -88,12 +107,19 @@ impl MainView {
             .margin_top(6)
             .build();
         let side = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        side.append(&recent_title);
+        side.append(&recent.view);
+        side.append(&heading("your-stations"));
         side.append(&favourites_empty);
-        side.append(&scrolled(&favourites.view));
-        let side_view = adw::ToolbarView::builder().content(&side).build();
+        side.append(&favourites.view);
+        let side_view = adw::ToolbarView::builder()
+            .content(&scrolled(&side))
+            .build();
         side_view.add_top_bar(&adw::HeaderBar::new());
+        let minis = [MiniPlayer::new(texts), MiniPlayer::new(texts)];
+        side_view.add_bottom_bar(&minis[0].view);
         let sidebar = adw::NavigationPage::builder()
-            .title(texts.tr("your-stations"))
+            .title("DABoxide")
             .child(&side_view)
             .build();
 
@@ -105,7 +131,7 @@ impl MainView {
         radio.add_child(&notice.view);
 
         // Stations
-        let stations = StationList::new(true);
+        let stations = StationList::new(Kind::All);
         let search = gtk::SearchEntry::builder()
             .placeholder_text(texts.tr("search-stations"))
             .hexpand(true)
@@ -145,7 +171,11 @@ impl MainView {
         for ((name, title, icon), page) in TABS.iter().zip(&pages) {
             tabs.add_titled_with_icon(page, Some(name), &texts.tr(title), icon);
         }
+        // Without a title, it gets no tab.
+        let settings = Settings::new(texts);
+        tabs.add_named(&settings.view, Some(SETTINGS));
         tabs.set_visible_child_name(tab);
+        tabs.connect_visible_child_name_notify(|_| app().update());
         let switcher = adw::ViewSwitcher::builder()
             .stack(&tabs)
             .policy(adw::ViewSwitcherPolicy::Wide)
@@ -193,6 +223,7 @@ impl MainView {
             .bottom_bar_style(adw::ToolbarStyle::RaisedBorder)
             .build();
         content.add_top_bar(&header);
+        content.add_bottom_bar(&minis[1].view);
         content.add_bottom_bar(&status);
         content.add_bottom_bar(&bottom_switcher);
         let content = adw::NavigationPage::builder()
@@ -207,6 +238,8 @@ impl MainView {
             .max_sidebar_width(280.0)
             .show_content(true)
             .build();
+
+        split.connect_collapsed_notify(|_| app().update());
 
         // On narrow screens, favourites get a page of their own and the tabs move down.
         let root = adw::BreakpointBin::builder()
@@ -229,8 +262,12 @@ impl MainView {
             root,
             split,
             tabs,
+            recent,
+            recent_title,
             favourites,
             favourites_empty,
+            minis,
+            settings,
             radio,
             player,
             notice,
@@ -269,14 +306,31 @@ impl MainView {
     }
 
     pub fn update(&self, state: &State, texts: &Translator) {
-        let favourites: Vec<_> = state
-            .favourites
-            .iter()
-            .filter_map(|&id| state.find(id))
-            .cloned()
-            .collect();
-        self.favourites_empty.set_visible(favourites.is_empty());
-        self.favourites.update(state, favourites, texts);
+        let [recent, own] = ui::sidebar(state);
+        self.recent_title.set_visible(!recent.is_empty());
+        self.recent.view.set_visible(!recent.is_empty());
+        self.favourites_empty.set_visible(own.is_empty());
+        self.favourites.view.set_visible(!own.is_empty());
+        // The current station can be in both lists, but one highlight is enough.
+        let current = state.station;
+        let (mark, other) = if current.is_some_and(|id| state.is_favourite(id)) {
+            (current, None)
+        } else {
+            (None, current)
+        };
+        self.favourites.update(state, own, mark, texts);
+        self.recent.update(state, recent, other, texts);
+
+        // The radio page has everything that the mini player has.
+        let tab = self.tab();
+        let small = tab != TABS[0].0 && state.current().is_some();
+        for (mini, show) in self.minis.iter().zip([true, self.split.is_collapsed()]) {
+            mini.view.set_visible(small && show);
+            mini.update(state, texts);
+        }
+        if tab == SETTINGS {
+            self.settings.update(state, texts);
+        }
 
         match ui::notice(state, texts) {
             Some(notice) => {
@@ -296,15 +350,11 @@ impl MainView {
             .into_iter()
             .cloned()
             .collect();
-        let count = if found.is_empty() && !wanted.is_empty() {
-            texts.tr("search-empty")
-        } else {
-            texts.tr_with("station-count", &[("count", found.len().into())])
-        };
+        let count = ui::list_status(state, found.len(), &wanted, texts);
         set_text(&self.count, &count);
         self.scan.set_sensitive(state.scan.is_none());
         self.stations.view.set_visible(!found.is_empty());
-        self.stations.update(state, found, texts);
+        self.stations.update(state, found, None, texts);
 
         self.signal.update(state, texts);
 
@@ -313,6 +363,146 @@ impl MainView {
             .set_css_classes(if connected { &["dot", "on"] } else { &["dot"] });
         set_text(&self.receiver, &receiver);
         set_text(&self.reception, &reception);
+    }
+}
+
+/// The loudspeaker button and the volume slider.
+struct Sound {
+    view: gtk::Box,
+    mute: gtk::Button,
+    volume: gtk::Scale,
+    /// The volume is being shown, not changed.
+    updating: Rc<Cell<bool>>,
+}
+
+impl Sound {
+    fn new(texts: &Translator) -> Self {
+        let mute = icon_button("audio-volume-high-symbolic", || {
+            let engine = &app().engine;
+            engine.send(Command::Mute(!engine.state().muted));
+        });
+        let volume = gtk::Scale::with_range(gtk::Orientation::Horizontal, 0.0, 100.0, 2.0);
+        describe(&volume, &texts.tr("volume"));
+        let updating = Rc::new(Cell::new(false));
+        let shown = updating.clone();
+        volume.connect_value_changed(move |scale| {
+            if !shown.get() {
+                let value = scale.value().round() as u8;
+                app().engine.send(Command::Volume(value));
+            }
+        });
+        let view = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        view.append(&mute);
+        view.append(&volume);
+        Self {
+            view,
+            mute,
+            volume,
+            updating,
+        }
+    }
+
+    fn update(&self, state: &State, texts: &Translator) {
+        let (icon, name) = if state.muted {
+            ("audio-volume-muted-symbolic", "unmute")
+        } else {
+            ("audio-volume-high-symbolic", "mute")
+        };
+        self.mute.set_icon_name(icon);
+        describe(&self.mute, &texts.tr(name));
+        let volume = if state.muted { 0 } else { state.volume };
+        let dragging = self.volume.state_flags().contains(gtk::StateFlags::ACTIVE);
+        if !dragging && (self.volume.value() - f64::from(volume)).abs() > 0.6 {
+            self.updating.set(true);
+            self.volume.set_value(volume.into());
+            self.updating.set(false);
+        }
+    }
+}
+
+/// Shows what a button does: stop while the radio is on, and play otherwise.
+fn update_play_button(button: &gtk::Button, on: bool, texts: &Translator) {
+    let (icon, name) = if on {
+        ("media-playback-stop-symbolic", "stop")
+    } else {
+        ("media-playback-start-symbolic", "play")
+    };
+    button.set_icon_name(icon);
+    describe(button, &texts.tr(name));
+}
+
+/// The current station in the corner, for the pages without the player.
+struct MiniPlayer {
+    view: gtk::Box,
+    logo: Picture,
+    name: gtk::Label,
+    text: gtk::Label,
+    play: gtk::Button,
+    sound: Sound,
+}
+
+impl MiniPlayer {
+    fn new(texts: &Translator) -> Self {
+        let logo = Picture::new(40);
+        let (name, text) = (label(&["heading"]), label(&["caption", "dim-label"]));
+        let lines = gtk::Box::new(gtk::Orientation::Vertical, 1);
+        lines.set_valign(gtk::Align::Center);
+        for line in [&name, &text] {
+            line.set_xalign(0.0);
+            lines.append(line);
+        }
+        let station = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+        station.append(&logo.view);
+        station.append(&lines);
+        // Leads back to the player.
+        let back = gtk::Button::builder()
+            .child(&station)
+            .hexpand(true)
+            .css_classes(["flat", "mini-station"])
+            .build();
+        back.connect_clicked(|_| app().main().show_tab(TABS[0].0));
+        describe(&back, &texts.tr("nav-radio"));
+        let play = icon_button("media-playback-start-symbolic", || {
+            app().engine.send(Command::Toggle);
+        });
+        play.set_css_classes(&["circular", "suggested-action"]);
+        let top = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        top.append(&back);
+        top.append(&play);
+        let sound = Sound::new(texts);
+        sound.volume.set_hexpand(true);
+        let view = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(2)
+            .css_classes(["mini"])
+            .build();
+        view.append(&top);
+        view.append(&sound.view);
+        Self {
+            view,
+            logo,
+            name,
+            text,
+            play,
+            sound,
+        }
+    }
+
+    fn update(&self, state: &State, texts: &Translator) {
+        let Some(station) = state.current() else {
+            return;
+        };
+        let player = ui::player(state, texts);
+        set_text(&self.name, &player.name);
+        let text = if player.title.is_empty() {
+            &player.subtitle
+        } else {
+            &player.title
+        };
+        set_text(&self.text, text);
+        self.logo.update_logo(state, station);
+        update_play_button(&self.play, player.on, texts);
+        self.sound.update(state, texts);
     }
 }
 
@@ -326,10 +516,7 @@ struct PlayerView {
     play: gtk::Button,
     next: gtk::Button,
     heart: gtk::Button,
-    mute: gtk::Button,
-    volume: gtk::Scale,
-    /// The volume is being shown, not changed.
-    updating: Rc<Cell<bool>>,
+    sound: Sound,
     details: Vec<(gtk::Label, gtk::Label)>,
 }
 
@@ -346,6 +533,7 @@ fn icon_button(icon: &str, action: impl Fn() + 'static) -> gtk::Button {
 impl PlayerView {
     fn new(texts: &Translator) -> Self {
         let artwork = Picture::new(240);
+        crate::pictures::add_menu(&artwork.view, || app().engine.state().station);
         let name = label(&["title-1"]);
         let title = label(&["title-4"]);
         let subtitle = label(&["dim-label"]);
@@ -380,26 +568,9 @@ impl PlayerView {
             controls.append(button);
         }
 
-        let mute = icon_button("audio-volume-high-symbolic", || {
-            let engine = &app().engine;
-            engine.send(Command::Mute(!engine.state().muted));
-        });
-        let volume = gtk::Scale::with_range(gtk::Orientation::Horizontal, 0.0, 100.0, 2.0);
-        volume.set_width_request(210);
-        describe(&volume, &texts.tr("volume"));
-        let updating = Rc::new(Cell::new(false));
-        let shown = updating.clone();
-        volume.connect_value_changed(move |scale| {
-            if !shown.get() {
-                app()
-                    .engine
-                    .send(Command::Volume(scale.value().round() as u8));
-            }
-        });
-        let sound = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-        sound.set_halign(gtk::Align::Center);
-        sound.append(&mute);
-        sound.append(&volume);
+        let sound = Sound::new(texts);
+        sound.volume.set_width_request(210);
+        sound.view.set_halign(gtk::Align::Center);
 
         let facts = gtk::Box::new(gtk::Orientation::Horizontal, 28);
         facts.set_halign(gtk::Align::Center);
@@ -427,12 +598,12 @@ impl PlayerView {
         view.append(&artwork.view);
         name.set_margin_top(12);
         controls.set_margin_top(16);
-        sound.set_margin_top(10);
+        sound.view.set_margin_top(10);
         facts.set_margin_top(14);
         for part in [&name, &title, &subtitle] {
             view.append(part);
         }
-        for part in [&controls, &sound, &facts] {
+        for part in [&controls, &sound.view, &facts] {
             view.append(part);
         }
         Self {
@@ -445,9 +616,7 @@ impl PlayerView {
             play,
             next,
             heart,
-            mute,
-            volume,
-            updating,
+            sound,
             details,
         }
     }
@@ -462,29 +631,10 @@ impl PlayerView {
         for button in [&self.previous, &self.play, &self.next, &self.heart] {
             button.set_sensitive(state.current().is_some());
         }
-        let (icon, name) = if player.on {
-            ("media-playback-stop-symbolic", "stop")
-        } else {
-            ("media-playback-start-symbolic", "play")
-        };
-        self.play.set_icon_name(icon);
-        describe(&self.play, &texts.tr(name));
+        update_play_button(&self.play, player.on, texts);
         show_heart(&self.heart, player.favourite, texts);
 
-        let (icon, name) = if state.muted {
-            ("audio-volume-muted-symbolic", "unmute")
-        } else {
-            ("audio-volume-high-symbolic", "mute")
-        };
-        self.mute.set_icon_name(icon);
-        describe(&self.mute, &texts.tr(name));
-        let volume = if state.muted { 0 } else { state.volume };
-        let dragging = self.volume.state_flags().contains(gtk::StateFlags::ACTIVE);
-        if !dragging && (self.volume.value() - f64::from(volume)).abs() > 0.6 {
-            self.updating.set(true);
-            self.volume.set_value(volume.into());
-            self.updating.set(false);
-        }
+        self.sound.update(state, texts);
 
         for (n, (key, value)) in self.details.iter().enumerate() {
             let (k, v) = player.details.get(n).cloned().unwrap_or_default();

@@ -134,6 +134,8 @@ pub fn stations(ensemble: &Ensemble, channel: &str) -> Vec<StationInfo> {
                 bitrate: Pattern::for_subchannel(sub.size, sub.protection)?.bitrate,
                 genre: s.programme_type.map(|p| p.0),
                 protection: sub.protection.to_string(),
+                ensemble_id: ensemble.id.unwrap_or_default(),
+                country: ensemble.ecc.unwrap_or_default(),
             })
         })
         .collect()

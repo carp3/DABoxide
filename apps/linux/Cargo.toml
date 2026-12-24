@@ -17,6 +17,7 @@ adw = { package = "libadwaita", version = "0.9", features = ["v1_5"] }
 daboxide-core = { path = "../../crates/core" }
 daboxide-i18n = { path = "../../crates/i18n" }
 daboxide-ui = { path = "../../crates/ui" }
+daboxide-radiodns = { path = "../../crates/radiodns" }
 daboxide-web = { path = "../../crates/web" }
 gtk = { package = "gtk4", version = "0.11", features = ["v4_12"] }
 mpris-server = "0.11"

@@ -1,9 +1,8 @@
 //! The application: connects the radio to the window, menus and media keys.
 
 use crate::media::{self, Media};
-use crate::settings::Settings;
-use crate::tile;
-use crate::window::MainView;
+use crate::window::{MainView, SETTINGS};
+use crate::{pictures, tile};
 use adw::prelude::*;
 use daboxide_core::{Appearance, Command, Engine, Options, Preferences, WebStatus};
 use daboxide_i18n::Translator;
@@ -23,7 +22,6 @@ pub struct App {
     app: adw::Application,
     texts: RefCell<Rc<Translator>>,
     main: RefCell<Option<Rc<MainView>>>,
-    settings: RefCell<Option<Rc<Settings>>>,
     /// The preferences that are currently in effect.
     applied: RefCell<Option<Preferences>>,
     /// Keeps the app alive while its window is hidden.
@@ -73,10 +71,6 @@ impl App {
             .set_state(&state.preferences.web.enabled.to_variant());
         self.web_open
             .set_enabled(matches!(state.web, WebStatus::Running(_)));
-        let settings = self.settings.borrow().clone();
-        if let Some(settings) = settings {
-            settings.update(&state, &texts);
-        }
     }
 
     fn apply(&self, preferences: &Preferences) {
@@ -111,14 +105,6 @@ impl App {
         let main = Rc::new(MainView::new(&texts, &tab));
         self.window.set_content(Some(&main.root));
         *self.main.borrow_mut() = Some(main);
-        let old = self.settings.take();
-        if let Some(old) = old {
-            // The old dialog is still handling the click that changed the language.
-            glib::idle_add_local_once(move || {
-                old.dialog.force_close();
-                app().show_settings();
-            });
-        }
     }
 
     pub fn show_window(&self) {
@@ -151,26 +137,9 @@ impl App {
         self.app.quit();
     }
 
-    pub fn show_settings(&self) {
-        if self.settings.borrow().is_some() {
-            return;
-        }
-        let texts = self.texts();
-        let settings = Rc::new(Settings::new(&texts));
-        settings.update(&self.engine.state(), &texts);
-        settings.dialog.connect_closed(|closed| {
-            let app = app();
-            let current = app
-                .settings
-                .borrow()
-                .as_ref()
-                .is_some_and(|s| s.dialog == *closed);
-            if current {
-                app.settings.take();
-            }
-        });
-        settings.dialog.present(Some(&self.window));
-        *self.settings.borrow_mut() = Some(settings);
+    fn show_settings(&self) {
+        self.show_window();
+        self.main().show_tab(SETTINGS);
     }
 
     pub fn open_page(&self) {
@@ -189,7 +158,7 @@ impl App {
             .application_name("DABoxide")
             .application_icon(ID)
             .version(env!("CARGO_PKG_VERSION"))
-            .developer_name("carp3")
+            .developer_name(ui::author(&texts))
             .comments(texts.tr("about-text"))
             .website(ui::SOURCE_URL)
             .issue_url(ui::ISSUES_URL)
@@ -242,6 +211,24 @@ fn add_actions(ns: &adw::Application) -> (gio::SimpleAction, gio::SimpleAction) 
     add("previous", &["<Ctrl>Left"], |app| {
         app.engine.send(Command::Previous);
     });
+    // These three act on the station whose menu was opened.
+    let with_station = |name: &str, run: fn(&App, u32)| {
+        let action = gio::SimpleAction::new(name, Some(glib::VariantTy::UINT32));
+        action.connect_activate(move |_, station| {
+            if let Some(station) = station.and_then(glib::Variant::get) {
+                run(&app(), station);
+            }
+        });
+        ns.add_action(&action);
+    };
+    with_station("favourite", |app, id| {
+        let on = !app.engine.state().is_favourite(id);
+        app.engine.send(Command::Favourite(id, on));
+    });
+    with_station("picture-choose", |_, id| pictures::choose(id));
+    with_station("picture-remove", |app, id| {
+        app.engine.send(Command::Picture(id, None));
+    });
     let open = add("web-open", &[], App::open_page);
     let switch = gio::SimpleAction::new_stateful("web-server", None, &false.to_variant());
     switch.connect_activate(|_, _| {
@@ -269,6 +256,7 @@ fn launch(ns: &adw::Application) {
     add_styles();
     let engine = Engine::start(Options::default());
     daboxide_web::follow(&engine);
+    daboxide_radiodns::follow(&engine);
     let window = adw::ApplicationWindow::builder()
         .application(ns)
         .default_width(900)
@@ -298,7 +286,6 @@ fn launch(ns: &adw::Application) {
         app: ns.clone(),
         texts: RefCell::new(Rc::new(Translator::new(None))),
         main: RefCell::default(),
-        settings: RefCell::default(),
         applied: RefCell::default(),
         hold: RefCell::default(),
         web_switch,

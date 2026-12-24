@@ -184,6 +184,8 @@ impl Source {
     /// or a single file that stands for channel 5A. Used for development and tests.
     pub fn files(path: PathBuf, fast: bool, backlog: Backlog, emit: Emit) -> io::Result<Self> {
         let stop = Arc::new(AtomicBool::new(false));
+        // The frequency to go to next. Taken, so that asking for the same one again also
+        // gets an answer, as from a real receiver.
         let hz = Arc::new(AtomicU32::new(0));
         let shared = (stop.clone(), hz.clone());
         emit(SourceEvent::Ready {
@@ -201,8 +203,8 @@ impl Source {
                 let mut due = Instant::now();
                 const BLOCK: usize = 65_536;
                 while !stop.load(Ordering::Relaxed) {
-                    let wanted = hz.load(Ordering::Relaxed);
-                    if wanted != current {
+                    let wanted = hz.swap(0, Ordering::Relaxed);
+                    if wanted != 0 {
                         current = wanted;
                         data = file_for(&path, wanted);
                         position = 0;

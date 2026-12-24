@@ -1,4 +1,4 @@
-//! The settings. Changes apply at once.
+//! The settings page of the main window. Changes apply at once.
 
 use crate::app::app;
 use adw::prelude::*;
@@ -9,10 +9,11 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 pub struct Settings {
-    pub dialog: adw::PreferencesDialog,
+    pub view: adw::PreferencesPage,
     language: adw::ComboRow,
     appearance: adw::ComboRow,
     background: adw::SwitchRow,
+    logos: adw::SwitchRow,
     receiver: adw::ComboRow,
     receivers: Rc<RefCell<Vec<(ReceiverChoice, String)>>>,
     address: adw::EntryRow,
@@ -74,6 +75,10 @@ impl Settings {
         let background = switch("keep-playing", |on| {
             app().change_preferences(|p| p.quit_on_close = !on);
         });
+        let logos = switch("online-logos", |on| {
+            app().change_preferences(|p| p.online_logos = on);
+        });
+        logos.set_subtitle(&t("online-logos-text"));
 
         let receivers: Rc<RefCell<Vec<(ReceiverChoice, String)>>> = Rc::default();
         let listed = receivers.clone();
@@ -151,6 +156,7 @@ impl Settings {
             language.upcast_ref(),
             appearance.upcast_ref(),
             background.upcast_ref(),
+            logos.upcast_ref(),
         ]);
         group(&[receiver.upcast_ref(), address.upcast_ref()]);
         group(&[
@@ -161,15 +167,12 @@ impl Settings {
             status.upcast_ref(),
             open.upcast_ref(),
         ]);
-        let dialog = adw::PreferencesDialog::builder()
-            .title(t("nav-settings"))
-            .build();
-        dialog.add(&page);
         Self {
-            dialog,
+            view: page,
             language,
             appearance,
             background,
+            logos,
             receiver,
             receivers,
             address,
@@ -207,6 +210,7 @@ impl Settings {
             .position(|a| a.0 == p.appearance);
         select(&self.appearance, appearance);
         self.background.set_active(!p.quit_on_close);
+        self.logos.set_active(p.online_logos);
 
         let receivers = ui::receivers(state, texts);
         if *self.receivers.borrow() != receivers {
