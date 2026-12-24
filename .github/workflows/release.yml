@@ -1,0 +1,111 @@
+# Builds the downloads. A version tag (v1.2.3) also puts them into a draft release, which
+# is then published by hand. Changes to the packaging are built and tried out as well.
+name: Packages
+on:
+  push:
+    tags: ["v*"]
+    branches: [main]
+    paths: ["packaging/**", ".github/workflows/release.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: packages-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  CARGO_TERM_COLOR: always
+jobs:
+  linux:
+    name: Linux
+    # The oldest system with a new enough libadwaita.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - run: >
+          sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev
+          libgtk-4-dev libadwaita-1-dev librsvg2-common adwaita-icon-theme patchelf
+          squashfs-tools appstream desktop-file-utils
+      - uses: Swatinem/rust-cache@v2
+      - run: desktop-file-validate packaging/linux/*.desktop
+      - run: appstreamcli validate --no-net packaging/linux/*.metainfo.xml
+      - run: cargo build --release --locked -p daboxide-linux -p daboxide-cli -p daboxide-usb
+      - run: packaging/linux/appimage.sh
+      - name: Try it on a system without GTK 4
+        run: >
+          docker run --rm -v "$PWD/dist:/dist:ro" -v "$PWD/packaging/linux:/test:ro"
+          fedora:43 /test/try.sh
+      - uses: actions/upload-artifact@v7
+        with: { name: linux, path: dist/*, if-no-files-found: error }
+
+  macos:
+    name: macOS
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      # Without these secrets, the app is not signed and macOS warns when it is first opened.
+      CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+      CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+      SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+      APPLE_ID: ${{ secrets.APPLE_ID }}
+      APPLE_TEAM: ${{ secrets.APPLE_TEAM }}
+      APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+      - name: Prepare signing
+        if: env.CERTIFICATE != ''
+        run: |
+          password=$(uuidgen)
+          keychain=$RUNNER_TEMP/signing.keychain-db
+          base64 -d <<<"$CERTIFICATE" >"$RUNNER_TEMP/certificate.p12"
+          security create-keychain -p "$password" "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 7200 "$keychain"
+          security import "$RUNNER_TEMP/certificate.p12" -k "$keychain" \
+            -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain"
+          security list-keychains -d user -s "$keychain" login.keychain-db
+          rm "$RUNNER_TEMP/certificate.p12"
+      - run: packaging/macos/bundle.sh --universal
+      - run: pipx install dmgbuild==1.6.5
+      - run: packaging/macos/dmg.sh
+      - name: Notarise
+        if: env.CERTIFICATE != '' && env.APPLE_ID != ''
+        run: |
+          codesign --sign "$SIGN_IDENTITY" --timestamp dist/*.dmg
+          xcrun notarytool submit dist/*.dmg --wait --apple-id "$APPLE_ID" \
+            --team-id "$APPLE_TEAM" --password "$APPLE_PASSWORD"
+          xcrun stapler staple dist/*.dmg
+      - name: Try it
+        run: packaging/macos/try.sh dist/*.dmg
+      - uses: actions/upload-artifact@v7
+        with: { name: macos, path: dist/*, if-no-files-found: error }
+
+  release:
+    name: Draft release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, macos]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { path: dist, merge-multiple: true }
+      - name: Create the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          case $GITHUB_REF_NAME in
+          "v$version" | "v$version"-*) ;;
+          *) echo "::error::Cargo.toml says $version"; exit 1 ;;
+          esac
+          git archive --prefix="DABoxide-$version/" -o "dist/DABoxide-$version-source.tar.gz" HEAD
+          (cd dist && sha256sum -- * >SHA256SUMS.txt)
+          options=()
+          [[ $GITHUB_REF_NAME == *-* ]] && options+=(--prerelease)
+          gh release create "$GITHUB_REF_NAME" dist/* --draft --verify-tag --generate-notes \
+            --title "DABoxide ${GITHUB_REF_NAME#v}" "${options[@]}"

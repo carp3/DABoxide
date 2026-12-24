@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.carp3.DABoxide</id>
+  <name>DABoxide</name>
+  <summary>Listen to DAB and DAB+ radio</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MPL-2.0 AND GPL-2.0-or-later</project_license>
+  <developer id="io.github.carp3">
+    <name translate="no">Pedram Azimaei</name>
+  </developer>
+  <description>
+    <p>DABoxide turns an inexpensive RTL-SDR stick into a digital radio. It finds all stations around you and plays them, with station logos, pictures and song titles that come over the air. No internet connection or account is needed.</p>
+    <ul>
+      <li>DAB and DAB+ radio</li>
+      <li>Song title, artist and slideshow pictures</li>
+      <li>Reception meter that helps to place the antenna</li>
+      <li>Optional web page to listen from other devices at home</li>
+    </ul>
+  </description>
+  <categories>
+    <category>AudioVideo</category>
+    <category>Audio</category>
+    <category>Tuner</category>
+  </categories>
+  <launchable type="desktop-id">io.github.carp3.DABoxide.desktop</launchable>
+  <icon type="stock">io.github.carp3.DABoxide</icon>
+  <url type="homepage">https://github.com/carp3/DABoxide</url>
+  <url type="bugtracker">https://github.com/carp3/DABoxide/issues</url>
+  <url type="vcs-browser">https://github.com/carp3/DABoxide</url>
+  <provides>
+    <binary>daboxide</binary>
+  </provides>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+    <control>touch</control>
+  </supports>
+  <requires>
+    <display_length compare="ge">360</display_length>
+  </requires>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.1.0" date="2026-12-24"/>
+  </releases>
+</component>

@@ -1,0 +1,11 @@
+#!/bin/sh
+# Starts the app, or the command line version if a command is given:
+#   DABoxide.AppImage serve --port 8642
+here=$(dirname "$(readlink -f "$0")")
+case ${1-} in
+'' | --gapplication-service) ;;
+*) exec "$here/usr/bin/daboxide-cli" "$@" ;;
+esac
+export XDG_DATA_DIRS="$here/usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+export GDK_PIXBUF_MODULE_FILE="$here/usr/lib/loaders.cache"
+exec "$here/usr/bin/daboxide"

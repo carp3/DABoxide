@@ -309,6 +309,12 @@ fn launch(ns: &adw::Application) {
 }
 
 pub fn run() -> glib::ExitCode {
+    // The AppImage brings its own picture loader. Once it is found, programs that the app
+    // opens must not inherit the setting: they have their own.
+    gtk::gdk_pixbuf::Pixbuf::formats();
+    // SAFETY: nothing else runs yet.
+    unsafe { std::env::remove_var("GDK_PIXBUF_MODULE_FILE") };
+
     gio::resources_register_include!("daboxide.gresource").expect("the resources are intact");
     let application = adw::Application::builder()
         .application_id(ID)

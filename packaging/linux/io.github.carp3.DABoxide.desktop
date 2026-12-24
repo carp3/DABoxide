@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=DABoxide
+GenericName=Digital Radio
+GenericName[de]=Digitalradio
+Comment=Listen to DAB and DAB+ radio
+Comment[de]=DAB- und DAB+-Radio hören
+Exec=daboxide
+Icon=io.github.carp3.DABoxide
+Categories=AudioVideo;Audio;Tuner;GTK;
+Keywords=radio;dab;dab+;rtl-sdr;sdr;
+StartupNotify=true
+DBusActivatable=false
