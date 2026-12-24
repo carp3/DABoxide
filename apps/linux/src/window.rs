@@ -671,7 +671,7 @@ impl NoticeView {
                 Some(Action::Send(command)) => app().engine.send(command),
                 Some(Action::AllowAccess) => crate::access::allow(),
                 // Only on Windows.
-                Some(Action::DriverGuide) | None => {}
+                Some(Action::InstallDriver) | None => {}
             }
         });
         let below = gtk::Box::new(gtk::Orientation::Vertical, 24);

@@ -36,8 +36,8 @@ pub enum Symbol {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
     Send(Command),
-    /// Windows: explain how to install the driver.
-    DriverGuide,
+    /// Windows: set up the driver.
+    InstallDriver,
     /// Linux: set up access to the stick.
     AllowAccess,
 }
@@ -58,7 +58,7 @@ pub fn notice(state: &State, texts: &Translator) -> Option<Notice> {
         let button = match problem {
             Problem::DriverMissing => Some((
                 texts.tr("problem-driver-missing-action"),
-                Action::DriverGuide,
+                Action::InstallDriver,
             )),
             Problem::Permission => {
                 Some((texts.tr("problem-permission-action"), Action::AllowAccess))
@@ -487,7 +487,7 @@ pub fn author(texts: &Translator) -> String {
     texts.tr_with("about-author", &[("name", AUTHOR.into())])
 }
 
-/// Steps for installing the Windows driver.
+/// Steps for installing the Windows driver by hand, should [`Action::InstallDriver`] fail.
 #[must_use]
 pub fn driver_steps(texts: &Translator) -> [String; 4] {
     [

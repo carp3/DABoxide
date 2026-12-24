@@ -141,6 +141,8 @@ pub use error::{RtlSdrError, TunerError};
 // part of the public API in 0.2 because `RtlSdrError::RegisterAccess`
 // now carries `block: Block` for diagnostic context. Per #16.
 pub use reg::Block;
+// Added for DABoxide, which sets up the Windows driver for these devices.
+pub use constants::find_known_device;
 // Re-export `TunerType` from the internal `reg` module. The
 // rendered docs use the source's own doc on `reg::TunerType`
 // (which is more comprehensive than a one-line summary on the

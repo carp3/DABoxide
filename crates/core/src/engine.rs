@@ -789,7 +789,11 @@ impl Radio {
             _ => devices.first(),
         };
         let network = matches!(self.state.preferences.receiver, ReceiverChoice::Network(_));
-        let appeared = chosen.is_some() && !receiver.connected;
+        // A stick without a driver is there, but only shows its details once it has one.
+        let usable = self.state.problem == Some(Problem::DriverMissing)
+            && chosen.is_some()
+            && receiver.available != devices;
+        let appeared = usable || (chosen.is_some() && !receiver.connected);
         receiver.connected = chosen.is_some() || network;
         if let Some((_, name)) = chosen {
             receiver.name.clone_from(name);
@@ -821,7 +825,14 @@ impl Radio {
             self.state.phase = Phase::NoSignal;
         }
         self.state.signal = Default::default();
-        self.state.receiver.connected = problem == Problem::ReceiverBusy;
+        // With these, the stick is still there. Its presence must not hide the problem.
+        self.state.receiver.connected = matches!(
+            problem,
+            Problem::ReceiverBusy
+                | Problem::DriverMissing
+                | Problem::Permission
+                | Problem::UnknownTuner
+        );
         self.problem(Some(problem));
         self.watch();
     }

@@ -1,6 +1,6 @@
 fn main() {
-    // The resource compiler only runs on Windows.
-    if cfg!(windows) && std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+    // Building this on another system needs `llvm-rc`.
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         let icon = "../../../packaging/icons/DABoxide.ico";
         println!("cargo:rerun-if-changed={icon}");
         winresource::WindowsResource::new()

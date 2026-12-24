@@ -182,7 +182,10 @@ impl Component for Main {
     fn update(&mut self, message: Message, context: &ComponentContext<Self>) {
         let radio = radio();
         match message {
-            Message::Window(window) => radio.window.set(window),
+            Message::Window(window) => {
+                radio.window.set(window);
+                system::set_icon(window);
+            }
             Message::Close => {
                 let _ = context.close_window();
             }
@@ -207,7 +210,7 @@ impl Component for Main {
             Message::VolumeSettled(_) => {}
             Message::Search(text) => self.search = text,
             Message::Act(Action::Send(command)) => radio.engine.send(command),
-            Message::Act(_) => self.guide = true,
+            Message::Act(_) => system::install_driver(&radio.helper),
             Message::Change(change) => radio.change_preferences(|p| change(p)),
             Message::Typed(field, text) => {
                 self.drafts.insert(field, text);
@@ -580,7 +583,7 @@ impl Main {
             .collect();
         ContentDialog::new()
             .is_open(self.guide)
-            .title(texts.tr("problem-driver-missing"))
+            .title(texts.tr("driver-failed"))
             .primary_button_text(texts.tr("driver-open"))
             .close_button_text(texts.tr("menu-close"))
             .default_button(ContentDialogButton::Primary)

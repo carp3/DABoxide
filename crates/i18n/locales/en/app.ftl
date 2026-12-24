@@ -154,8 +154,8 @@ problem-permission-action = Allow access
 problem-permission-failed = Access could not be set up
 problem-permission-failed-text = Enter these commands in a terminal instead, then connect the stick again.
 problem-driver-missing = The radio stick needs a driver
-problem-driver-missing-text = Windows needs the free WinUSB driver to use this stick as a radio. Setting it up takes about two minutes.
-problem-driver-missing-action = Show me how
+problem-driver-missing-text = Windows already includes a suitable one. DABoxide can set it up for this stick. Windows asks for your permission first.
+problem-driver-missing-action = Set up driver
 problem-unknown-tuner = This radio stick is not supported
 problem-unknown-tuner-text = DABoxide does not know the tuner chip in this stick.
 problem-receiver-lost = The radio stick was disconnected
@@ -172,6 +172,7 @@ problem-no-signal = This station cannot be received right now
 problem-no-signal-text = Try moving the antenna. DABoxide continues when the signal returns.
 
 # Driver guide (Windows)
+driver-failed = The driver could not be set up automatically
 driver-step-download = Download Zadig from its website and open it.
 driver-step-list = In Zadig, choose “Options” and then “List All Devices”.
 driver-step-choose = Pick “Bulk-In, Interface (Interface 0)” from the list. Some sticks are listed as “RTL2832U” instead.

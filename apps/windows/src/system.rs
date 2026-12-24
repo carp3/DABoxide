@@ -9,6 +9,7 @@ use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTask
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Registry::*;
 use windows::Win32::System::Threading::*;
+use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
 use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -24,6 +25,9 @@ pub enum Wake {
     Show = WM_APP + 2,
     /// The taskbar became light or dark.
     Theme = WM_APP + 3,
+    /// The stick has a driver now.
+    DriverReady = WM_APP + 4,
+    DriverFailed = WM_APP + 5,
     /// The installer is about to replace the program.
     Quit = WM_CLOSE,
 }
@@ -48,9 +52,16 @@ thread_local! {
 /// Calls the handler on this thread whenever another one calls [`wake`].
 pub fn on_wake(handler: impl Fn(Wake) + 'static) -> Result<()> {
     unsafe extern "system" fn receive(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
-        let wake = [Wake::Changed, Wake::Show, Wake::Theme, Wake::Quit]
-            .into_iter()
-            .find(|&m| m as u32 == message);
+        let wake = [
+            Wake::Changed,
+            Wake::Show,
+            Wake::Theme,
+            Wake::DriverReady,
+            Wake::DriverFailed,
+            Wake::Quit,
+        ]
+        .into_iter()
+        .find(|&m| m as u32 == message);
         // Windows tells every window when colours change, with this name.
         let theme = message == WM_SETTINGCHANGE
             && l.0 != 0
@@ -166,6 +177,38 @@ pub fn open(address: &str) {
     }
 }
 
+/// Lets the program that talks to the stick set up its driver. Windows asks for permission.
+pub fn install_driver(helper: &Path) {
+    let helper = HSTRING::from(helper);
+    std::thread::spawn(move || unsafe {
+        let mut run = SHELLEXECUTEINFOW {
+            cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+            fMask: SEE_MASK_NOCLOSEPROCESS,
+            lpVerb: w!("runas"),
+            lpFile: PCWSTR(helper.as_ptr()),
+            lpParameters: w!("install-driver"),
+            nShow: SW_HIDE.0,
+            ..Default::default()
+        };
+        if let Err(error) = ShellExecuteExW(&raw mut run) {
+            // Nothing happens when the person says no.
+            if error.code() != ERROR_CANCELLED.to_hresult() {
+                wake(Wake::DriverFailed);
+            }
+            return;
+        }
+        WaitForSingleObject(run.hProcess, INFINITE);
+        let mut code = 1;
+        let _ = GetExitCodeProcess(run.hProcess, &raw mut code);
+        let _ = CloseHandle(run.hProcess);
+        wake(if code == 0 {
+            Wake::DriverReady
+        } else {
+            Wake::DriverFailed
+        });
+    });
+}
+
 /// Whether a window with this place would be visible on any screen.
 pub fn on_screen(x: i32, y: i32, width: i32, height: i32) -> bool {
     let place = RECT {
@@ -175,6 +218,38 @@ pub fn on_screen(x: i32, y: i32, width: i32, height: i32) -> bool {
         bottom: y + height,
     };
     !unsafe { MonitorFromRect(&raw const place, MONITOR_DEFAULTTONULL) }.is_invalid()
+}
+
+/// Shows the program's own icon for a window, in the taskbar and when switching windows.
+pub fn set_icon(window: isize) {
+    let window = HWND(window as *mut _);
+    unsafe {
+        let Ok(program) = GetModuleHandleW(None) else {
+            return;
+        };
+        let dpi = GetDpiForWindow(window);
+        for (kind, size) in [(ICON_SMALL, SM_CXSMICON), (ICON_BIG, SM_CXICON)] {
+            let size = GetSystemMetricsForDpi(size, dpi);
+            // The build script gives the icon this number.
+            let number = PCWSTR(std::ptr::without_provenance(1));
+            let icon = LoadImageW(
+                Some(program.into()),
+                number,
+                IMAGE_ICON,
+                size,
+                size,
+                LR_SHARED,
+            );
+            if let Ok(icon) = icon {
+                let _ = SendMessageW(
+                    window,
+                    WM_SETICON,
+                    Some(WPARAM(kind as usize)),
+                    Some(LPARAM(icon.0 as isize)),
+                );
+            }
+        }
+    }
 }
 
 pub fn is_minimised(window: isize) -> bool {

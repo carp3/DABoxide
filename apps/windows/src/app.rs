@@ -18,6 +18,8 @@ use windows_reactor::*;
 pub struct Radio {
     pub engine: Engine,
     data: PathBuf,
+    /// The program that talks to the stick.
+    pub helper: PathBuf,
     texts: RefCell<Rc<Translator>>,
     media: Option<Media>,
     /// Reaches the main window while it is open.
@@ -140,6 +142,7 @@ impl Application for App {
     fn create((): &(), context: &ApplicationContext<Self>) -> Self {
         let options = Options::default();
         let data = options.paths.data.clone();
+        let helper = options.paths.helper.clone();
         let engine = Engine::start(options);
         daboxide_web::follow(&engine);
         daboxide_radiodns::follow(&engine);
@@ -153,6 +156,7 @@ impl Application for App {
         let radio = Rc::new(Radio {
             engine: engine.clone(),
             data: data.clone(),
+            helper,
             texts: RefCell::new(texts),
             media,
             main: RefCell::default(),
@@ -211,6 +215,18 @@ impl Application for App {
             }
             Message::Wake(Wake::Show) => context.show_window("main"),
             Message::Wake(Wake::Theme) => self.light = system::light_taskbar(),
+            Message::Wake(Wake::DriverReady) => {
+                // Go on with what the missing driver prevented.
+                let first = self.state.stations.is_empty();
+                radio
+                    .engine
+                    .send(if first { Command::Scan } else { Command::Retry });
+            }
+            Message::Wake(Wake::DriverFailed) => {
+                if let Some(main) = &*radio.main.borrow() {
+                    let _ = main.send(main_view::Message::Guide(true));
+                }
+            }
             Message::Wake(Wake::Quit) => quit(&radio, context),
             Message::Toggle => self.toggle(&radio, context),
             Message::Closed if self.reopen => {

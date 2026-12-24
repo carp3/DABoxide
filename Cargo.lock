@@ -649,6 +649,8 @@ dependencies = [
  "libc",
  "librtlsdr-rs",
  "rusb",
+ "windows-sys 0.61.2",
+ "winresource",
 ]
 
 [[package]]

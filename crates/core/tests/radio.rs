@@ -168,3 +168,45 @@ fn scans_from_the_channel_that_is_playing() {
         wait(&engine, "sound", |s| s.phase == Phase::Playing);
     }
 }
+
+/// A stick without a driver is listed all the time, which must not hide the problem.
+#[cfg(unix)]
+#[test]
+fn missing_driver_stays_visible() {
+    use std::os::unix::fs::PermissionsExt;
+    let setup = Setup::new("driver");
+    let helper = setup.dir.join("helper");
+    let ready = setup.dir.join("ready");
+    let script = format!(
+        "#!/bin/sh\n\
+         if [ \"$1\" = watch ]; then\n\
+         printf '\\tStick\\t\\t\\036\\n'\n\
+         while [ ! -e '{0}' ]; do sleep 0.05; done\n\
+         printf '0001\\tStick\\tMaker\\tRadio\\036\\n'\n\
+         exec cat >/dev/null\n\
+         fi\n\
+         printf '\\002\\021\\000\\000\\000error\\tdriver\\tnone'\n",
+        ready.display()
+    );
+    std::fs::write(&helper, script).unwrap();
+    std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let engine = Engine::start(Options {
+        paths: Paths {
+            data: setup.dir.join("data"),
+            helper,
+        },
+        sound: false,
+        files: None,
+        fast: true,
+    });
+    wait(&engine, "the stick", |s| s.receiver.connected);
+    engine.send(Command::Scan);
+    let missing = |s: &State| s.problem == Some(Problem::DriverMissing);
+    wait(&engine, "the problem", missing);
+    // The list of sticks arrives again now.
+    std::thread::sleep(Duration::from_millis(400));
+    assert!(missing(&engine.state()));
+
+    std::fs::write(ready, "").unwrap();
+    wait(&engine, "the driver", |s| s.problem.is_none());
+}

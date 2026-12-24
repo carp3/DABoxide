@@ -5,9 +5,10 @@ fail() {
     echo "::error title=AppImage::$1"
     exit 1
 }
+# Everything here is part of any desktop system.
 dnf -y -q install xorg-x11-server-Xvfb dbus-daemon alsa-lib fontconfig freetype harfbuzz \
     fribidi expat libwayland-client p11-kit libcom_err libgpg-error mesa-libGL mesa-libEGL \
-    libX11 libxcb systemd-libs dejavu-sans-fonts procps-ng >/dev/null
+    libX11 libxcb systemd-libs dejavu-sans-fonts shared-mime-info procps-ng >/dev/null
 cp /dist/*.AppImage /tmp/app
 # There is no FUSE in a container.
 export APPIMAGE_EXTRACT_AND_RUN=1 DABOXIDE_DATA=/tmp/data DISPLAY=:7 GSK_RENDERER=cairo

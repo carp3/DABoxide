@@ -8,6 +8,7 @@
 //! daboxide-usb list
 //! daboxide-usb watch
 //! daboxide-usb stream [--serial S] [--freq HZ] [--gain auto|TENTHS_OF_DB] [--bias-tee]
+//! daboxide-usb install-driver | check-driver      (Windows)
 //! ```
 //!
 //! `stream` writes frames: one kind byte, a little-endian `u32` length, then the
@@ -20,6 +21,8 @@
 //! It reads `freq HZ`, `gain auto|TENTHS` and `quit` lines from standard input, and
 //! exits when that closes, so it never outlives the app.
 
+#[cfg(windows)]
+mod driver;
 mod transfers;
 
 use librtlsdr_rs::{RtlSdrDevice, RtlSdrError};
@@ -45,6 +48,19 @@ fn main() -> ExitCode {
         }
         Some("watch") => watch(),
         Some("stream") => stream(&args[1..]),
+        #[cfg(windows)]
+        Some(command @ ("install-driver" | "check-driver")) => {
+            let done = if command == "install-driver" {
+                driver::install()
+            } else {
+                driver::check_only()
+            };
+            if let Err(error) = done {
+                eprintln!("{error}");
+                return ExitCode::FAILURE;
+            }
+            ExitCode::SUCCESS
+        }
         Some("--version") => {
             println!("daboxide-usb {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS

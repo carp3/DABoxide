@@ -1,0 +1,44 @@
+# Installs, starts and removes DABoxide, and starts the portable version, like people do.
+param([string]$Version)
+$ErrorActionPreference = 'Stop'
+Set-Location "$PSScriptRoot/../.."
+function Fail($text) { Write-Output "::error title=Windows::$text"; exit 1 }
+function Try-App($program, $log) {
+    Start-Process $program -RedirectStandardError $log
+    Start-Sleep 10
+    $app = Get-Process DABoxide -ErrorAction SilentlyContinue | Where-Object MainWindowTitle -eq 'DABoxide'
+    if (-not $app) { Fail "$program shows no window: $(Get-Content $log -Raw -ErrorAction SilentlyContinue)" }
+    $app
+}
+$work = New-Item -ItemType Directory (Join-Path ([IO.Path]::GetTempPath()) "daboxide-try")
+
+$setup = "dist/DABoxide-$Version-windows-x64-setup.exe"
+Start-Process $setup /S -Wait
+$folder = "$env:LOCALAPPDATA\Programs\DABoxide"
+$menu = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\DABoxide.lnk"
+if (-not (Test-Path $menu)) { Fail 'the start menu has no entry' }
+$app = Try-App "$folder\DABoxide.exe" "$work\installed.txt"
+$version = (Get-Item "$folder\DABoxide.exe").VersionInfo.ProductName
+if ($version -ne 'DABoxide') { Fail 'the program has no name' }
+& "$folder\daboxide-cli.exe" --version
+if ($LASTEXITCODE) { Fail 'the command line version does not start' }
+& "$folder\daboxide-usb.exe" list
+if ($LASTEXITCODE) { Fail 'the program for the stick does not start' }
+
+# An update replaces the running app.
+Start-Process $setup /S -Wait
+if (Get-Process -Id $app.Id -ErrorAction SilentlyContinue) { Fail 'the installer does not close the app' }
+$null = Try-App "$folder\DABoxide.exe" "$work\updated.txt"
+# The uninstaller goes on in a copy of itself.
+Start-Process "$folder\uninstall.exe" /S -Wait
+for ($i = 0; $i -lt 40 -and (Test-Path $folder); $i++) { Start-Sleep -Milliseconds 500 }
+if ((Test-Path $folder) -or (Test-Path $menu)) { Fail 'the uninstaller leaves something behind' }
+
+Expand-Archive "dist/DABoxide-$Version-windows-x64-portable.zip" $work
+$top = Get-ChildItem $work -Exclude *.txt
+if (($top.Name | Sort-Object) -join ' ' -ne 'DABoxide DABoxide.exe') { Fail "the portable version is untidy: $top" }
+$app = Try-App "$work\DABoxide.exe" "$work\portable.txt"
+if (-not (Test-Path "$work\DABoxide\DABoxide-data\tray-black.ico")) { Fail 'the portable version keeps its data elsewhere' }
+$app | Stop-Process
+$size = { param($file) '{0:n1} MB' -f ((Get-Item $file).Length / 1MB) }
+Write-Output "::notice title=Windows::installer $(& $size $setup), ZIP $(& $size "dist/DABoxide-$Version-windows-x64-portable.zip"), both start"

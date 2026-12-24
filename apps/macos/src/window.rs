@@ -815,7 +815,7 @@ impl NoticeView {
         match action {
             Some(Action::Send(command)) => app().engine.send(command),
             // These two never happen on macOS.
-            Some(Action::DriverGuide | Action::AllowAccess) | None => {}
+            Some(Action::InstallDriver | Action::AllowAccess) | None => {}
         }
     }
 }
