@@ -23,7 +23,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: taiki-e/install-action@v2
         with: { tool: cargo-about@0.9.3 }
-      - run: cargo about generate --locked --fail packaging/licences.hbs -o target/licences.html
+      - run: mkdir -p target && cargo about generate --locked --fail packaging/licences.hbs -o target/licences.html
       - uses: actions/upload-artifact@v7
         with: { name: licences, path: target/licences.html, if-no-files-found: error }
 
