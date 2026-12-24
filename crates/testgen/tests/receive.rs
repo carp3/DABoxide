@@ -164,7 +164,7 @@ fn noise_alone_is_not_a_station() {
 fn recovers_after_an_interruption() {
     let demo = Multiplex::demo();
     let mut samples = demo.samples(2.0);
-    // Half a second is lost, then the signal carries on somewhere else in the frame.
+    // A quarter of a second is lost, then the signal carries on somewhere else in the frame.
     samples.extend(vec![127; 1_000_000]);
     samples.extend(&demo.samples(3.0)[70_000..]);
     let mut decoder = Decoder::new();

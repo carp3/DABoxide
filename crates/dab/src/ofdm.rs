@@ -165,7 +165,7 @@ impl Demodulator {
             lock.bad_sync = 0;
             lock.timing = now;
         }
-        if lock.bad_sync > 8 || lock.bad_fic > 25 {
+        if lock.bad_sync > 3 || lock.bad_fic > 8 {
             self.unlock();
             return true;
         }
