@@ -81,9 +81,10 @@ pub fn show(image: Option<&Data>, station: Option<&StationInfo>, size: f64) -> V
         Grid::new()
             .width(size)
             .height(size)
-            .children((frame
+            .children((RelativePanel::new()
                 .horizontal_alignment(HorizontalAlignment::Center)
-                .vertical_alignment(VerticalAlignment::Center),))
+                .vertical_alignment(VerticalAlignment::Center)
+                .children((frame,)),))
             .into()
     };
     if let Some(picture) = image.and_then(picture) {

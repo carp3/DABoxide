@@ -122,10 +122,11 @@ fn resources(right_to_left: bool) -> String {
         .iter()
         .map(|(name, value)| format!("<Color x:Key='SystemAccentColor{name}'>{value}</Color>"))
         .collect();
-    // Logos and slides must not be mirrored.
+    // Logos and slides must not be mirrored. Their round frame has to share their direction,
+    // or its edges get rough.
     let direction = if right_to_left {
         "<Style TargetType='Grid'><Setter Property='FlowDirection' Value='RightToLeft'/></Style>\
-         <Style TargetType='Image'><Setter Property='FlowDirection' Value='LeftToRight'/></Style>"
+         <Style TargetType='RelativePanel'><Setter Property='FlowDirection' Value='LeftToRight'/></Style>"
     } else {
         ""
     };

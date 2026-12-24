@@ -400,6 +400,10 @@ impl Main {
                 step(glyph::NEXT, "next-station", Command::Next),
                 heart,
             ));
+        // Time runs to the right on such buttons, in all languages.
+        let controls = RelativePanel::new()
+            .horizontal_alignment(HorizontalAlignment::Center)
+            .children((controls,));
         let details: Vec<View> = player
             .details
             .iter()

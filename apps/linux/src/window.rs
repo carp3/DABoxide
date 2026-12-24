@@ -564,8 +564,14 @@ impl PlayerView {
         controls.set_halign(gtk::Align::Center);
         // An empty space opposite the heart keeps the play button in the middle.
         controls.append(&gtk::Box::builder().width_request(34).build());
+        // Time runs to the right on such buttons, in all languages.
+        controls.set_direction(gtk::TextDirection::Ltr);
         for button in [&previous, &play, &next, &heart] {
             controls.append(button);
+            button.set_direction(gtk::TextDirection::Ltr);
+            if let Some(icon) = button.child() {
+                icon.set_direction(gtk::TextDirection::Ltr);
+            }
         }
 
         let sound = Sound::new(texts);

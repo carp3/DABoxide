@@ -180,8 +180,7 @@ fn cell(mtm: MainThreadMarker, state: &State, entry: &Entry) -> Retained<NSView>
     unsafe { cell.setTextField(Some(&name)) };
     let space = spacer(mtm);
     let mut parts: Vec<&NSView> = vec![&picture, &texts, &space];
-    let facts = format!("{}  ·  {} kbit/s", station.channel, station.bitrate);
-    let facts = label(mtm, &facts);
+    let facts = label(mtm, &daboxide_ui::facts(station, &app().texts()));
     secondary(&facts);
     if full {
         parts.push(&facts);

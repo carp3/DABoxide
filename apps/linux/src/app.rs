@@ -260,7 +260,7 @@ fn launch(ns: &adw::Application) {
     let window = adw::ApplicationWindow::builder()
         .application(ns)
         .default_width(900)
-        .default_height(660)
+        .default_height(700)
         .icon_name(ID)
         .build();
     window.connect_close_request(|_| {

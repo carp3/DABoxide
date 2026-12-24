@@ -20,8 +20,8 @@ pub struct Station {
     favourite: bool,
     /// The heart is always there, or else only the details.
     heart: bool,
-    /// Bitrate and format as well.
-    details: bool,
+    /// Bitrate and format, in the list of all stations.
+    facts: Option<String>,
     /// Labels of the menu for its picture.
     choose: Option<String>,
     remove: Option<String>,
@@ -34,6 +34,7 @@ impl PartialEq for Station {
             && self.logo.as_ref().map(|l| l.id) == other.logo.as_ref().map(|l| l.id)
             && (self.current, self.favourite) == (other.current, other.favourite)
             && (&self.choose, &self.remove) == (&other.choose, &other.remove)
+            && self.facts == other.facts
             && self.heart_label == other.heart_label
     }
 }
@@ -61,7 +62,7 @@ pub fn row(
         current: state.station == Some(info.id),
         favourite,
         heart: list != "own",
-        details,
+        facts: details.then(|| ui::facts(info, texts)),
         choose: choose.filter(|_| state.logo_sources.get(&info.id) != Some(&PictureSource::Logo)),
         remove,
         heart_label: ui::favourite_label(favourite, texts),
@@ -93,7 +94,7 @@ impl Component for Row {
 
     fn view(&self, s: &Station, context: &mut ViewContext<Self>) -> View {
         let id = s.info.id;
-        let size = if s.details { 40.0 } else { 36.0 };
+        let size = if s.facts.is_some() { 40.0 } else { 36.0 };
         let white = Color::rgb(255, 255, 255);
         let text = |text: &str| {
             let text = TextBlock::new()
@@ -114,23 +115,13 @@ impl Component for Row {
                     .font_size(12.0)
                     .opacity(if s.current { 0.85 } else { 0.65 }),
             ));
-        let details = if s.details {
-            format!(
-                "{} · {} kbit/s · {}",
-                s.info.channel,
-                s.info.bitrate,
-                s.info.codec.label()
-            )
-        } else {
-            String::new()
-        };
         let content = Grid::new()
             .columns([GridLength::Auto, GridLength::STAR, GridLength::Auto])
             .column_spacing(10.0)
             .children((
                 pictures::show(s.logo.as_deref(), Some(&s.info), size),
                 names,
-                text(&details)
+                text(s.facts.as_deref().unwrap_or_default())
                     .font_size(12.0)
                     .opacity(if s.current { 0.85 } else { 0.65 })
                     .vertical_alignment(VerticalAlignment::Center)

@@ -207,7 +207,7 @@ function draw() {
   const details = station ? [
     ['channel', station.channel],
     ['frequency', `${number(station.frequency / 1e6, 3)} MHz`],
-    ['bitrate', `${station.bitrate} kbit/s`],
+    ['bitrate', `${number(station.bitrate, 0)} kbit/s`],
     ['format', station.format],
   ] : [];
   const key = JSON.stringify([language, details]);

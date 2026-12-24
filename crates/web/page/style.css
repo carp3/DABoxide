@@ -111,8 +111,8 @@ main {
 .round.primary svg { width: 30px; height: 30px; }
 .round:disabled { opacity: .4; cursor: default; }
 .flip { transform: scaleX(-1); }
-[dir=rtl] #next svg { transform: scaleX(-1); }
-[dir=rtl] #previous svg { transform: none; }
+/* Time runs to the right on these buttons, in all languages. */
+.controls { direction: ltr; }
 .heart svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; }
 .heart[aria-pressed=true] { color: var(--accent); }
 .heart[aria-pressed=true] svg { fill: currentColor; }

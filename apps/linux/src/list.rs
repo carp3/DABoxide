@@ -124,7 +124,7 @@ impl StationList {
         if self.kind == Kind::All {
             content.set_margin_start(12);
             content.set_margin_end(6);
-            let facts = format!("{} · {} kbit/s", station.channel, station.bitrate);
+            let facts = ui::facts(station, &app().texts());
             let facts = line(&facts, &["caption", "dim-label", "numeric"]);
             facts.set_ellipsize(EllipsizeMode::None);
             content.append(&facts);

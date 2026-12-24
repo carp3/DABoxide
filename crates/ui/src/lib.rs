@@ -115,6 +115,17 @@ pub fn picture_menu(
     )
 }
 
+/// The technical details of a station on one line, for the list of all stations.
+#[must_use]
+pub fn facts(station: &StationInfo, texts: &Translator) -> String {
+    let bitrate = texts.quantity(station.bitrate.into(), 0, "kbit/s");
+    texts.ltr(format!(
+        "{} · {bitrate} · {}",
+        station.channel,
+        station.codec.label()
+    ))
+}
+
 /// The line above the list of all stations: how many were found, or how the scan is going.
 #[must_use]
 pub fn list_status(state: &State, found: usize, wanted: &str, texts: &Translator) -> String {
@@ -172,7 +183,10 @@ pub fn player(state: &State, texts: &Translator) -> Player {
         details: vec![
             (texts.tr("channel"), station.channel.clone()),
             (texts.tr("frequency"), frequency(station, texts)),
-            (texts.tr("bitrate"), format!("{} kbit/s", station.bitrate)),
+            (
+                texts.tr("bitrate"),
+                texts.quantity(station.bitrate.into(), 0, "kbit/s"),
+            ),
             (texts.tr("format"), station.codec.label().into()),
         ],
     }
@@ -180,7 +194,7 @@ pub fn player(state: &State, texts: &Translator) -> Player {
 
 fn frequency(station: &StationInfo, texts: &Translator) -> String {
     let mhz = f64::from(station.frequency().unwrap_or_default()) / 1e6;
-    format!("{} MHz", texts.decimal(mhz, 3))
+    texts.quantity(mhz, 3, "MHz")
 }
 
 /// The label of a button that adds or removes a favourite.
@@ -226,7 +240,7 @@ pub fn reception(state: &State, texts: &Translator) -> Reception {
         Quality::Fair => "signal-fair-text",
         Quality::Poor | Quality::None => "signal-poor-text",
     };
-    let db = |value: f32| format!("{} dB", texts.decimal(value.into(), 1));
+    let db = |value: f32| texts.quantity(value.into(), 1, "dB");
     let when = |shown: bool, value: String| if shown { value } else { "–".into() };
     let station = state.current().filter(|_| state.is_on());
     let details = vec![
@@ -235,7 +249,7 @@ pub fn reception(state: &State, texts: &Translator) -> Reception {
             "signal-intact",
             when(
                 received,
-                format!("{} %", texts.decimal(f64::from(signal.intact) * 100.0, 1)),
+                texts.quantity(f64::from(signal.intact) * 100.0, 1, "%"),
             ),
         ),
         ("signal-level", when(received, db(signal.level))),
@@ -250,10 +264,7 @@ pub fn reception(state: &State, texts: &Translator) -> Reception {
             "signal-offset",
             when(
                 received,
-                format!(
-                    "{} kHz",
-                    texts.decimal(f64::from(signal.offset) / 1000.0, 1)
-                ),
+                texts.quantity(f64::from(signal.offset) / 1000.0, 1, "kHz"),
             ),
         ),
         (
@@ -308,8 +319,8 @@ pub fn status_line(state: &State, texts: &Translator) -> (bool, String, String) 
         _ => texts.tr("receiver-disconnected"),
     };
     let reception = if state.is_on() && state.signal.quality != Quality::None {
-        let snr = texts.decimal(state.signal.snr.into(), 1);
-        format!("{} · {snr} dB", texts.tr(state.signal.quality.key()))
+        let snr = texts.quantity(state.signal.snr.into(), 1, "dB");
+        format!("{} · {snr}", texts.tr(state.signal.quality.key()))
     } else {
         String::new()
     };

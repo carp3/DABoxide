@@ -264,6 +264,7 @@ impl MainView {
                 mtm,
             )
         };
+        set_direction(&tabs, texts.language().rtl);
         select_tab(&tabs, tab);
         on_action(&tabs, || {
             let view = app().main();
@@ -630,6 +631,7 @@ impl PlayerView {
         }
         set_width(&play, 60.0);
         let controls = row(mtm, &[&balance, &previous, &play, &next, &heart], 14.0);
+        controls.setIdentifier(Some(&ns(PLAYBACK)));
 
         let sound = Sound::new(mtm, texts);
         set_width(&sound.volume, 210.0);

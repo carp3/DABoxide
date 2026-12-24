@@ -256,8 +256,12 @@ pub fn center(parent: &NSView, child: &NSView) {
     ]));
 }
 
+/// Identifies playback buttons. Time runs to the right on them, in all languages.
+pub const PLAYBACK: &str = "playback";
+
 /// Lays a view and everything in it out for the language's writing direction.
 pub fn set_direction(view: &NSView, rtl: bool) {
+    let rtl = rtl && view.identifier().is_none_or(|i| *i != *ns(PLAYBACK));
     let direction = if rtl {
         NSUserInterfaceLayoutDirection::RightToLeft
     } else {

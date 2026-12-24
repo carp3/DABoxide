@@ -17,21 +17,47 @@ pub struct Language {
     pub name: &'static str,
     /// Written from right to left.
     pub rtl: bool,
-    /// Writes 1.5 with a comma.
-    comma: bool,
+    numbers: Numbers,
     source: &'static str,
 }
 
+/// How a language writes numbers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Numbers {
+    /// 1.5
+    Point,
+    /// 1,5
+    Comma,
+    /// ۱٫۵
+    Persian,
+}
+
+impl Numbers {
+    fn write(self, text: &str) -> String {
+        text.chars()
+            .map(|c| match (self, c) {
+                (_, '-') => '\u{2212}',
+                (Self::Comma, '.') => ',',
+                (Self::Persian, '.') => '٫',
+                (Self::Persian, '0'..='9') => {
+                    char::from_u32(u32::from('۰') + u32::from(c) - u32::from('0')).unwrap_or(c)
+                }
+                _ => c,
+            })
+            .collect()
+    }
+}
+
 macro_rules! language {
-    ($code:literal, $name:literal, $comma:literal) => {
-        language!($code, $name, $comma, false)
+    ($code:literal, $name:literal, $numbers:ident) => {
+        language!($code, $name, $numbers, false)
     };
-    ($code:literal, $name:literal, $comma:literal, $rtl:literal) => {
+    ($code:literal, $name:literal, $numbers:ident, $rtl:literal) => {
         Language {
             code: $code,
             name: $name,
             rtl: $rtl,
-            comma: $comma,
+            numbers: Numbers::$numbers,
             source: include_str!(concat!("../locales/", $code, "/app.ftl")),
         }
     };
@@ -39,8 +65,29 @@ macro_rules! language {
 
 /// All languages, sorted by name for display. English is the fallback.
 pub const LANGUAGES: &[Language] = &[
-    language!("de", "Deutsch", true),
-    language!("en", "English", false),
+    language!("az", "Azərbaycanca", Comma),
+    language!("cs", "Čeština", Comma),
+    language!("da", "Dansk", Comma),
+    language!("de", "Deutsch", Comma),
+    language!("et", "Eesti", Comma),
+    language!("en", "English", Point),
+    language!("es", "Español", Comma),
+    language!("fr", "Français", Comma),
+    language!("hr", "Hrvatski", Comma),
+    language!("it", "Italiano", Comma),
+    language!("lb", "Lëtzebuergesch", Comma),
+    language!("mt", "Malti", Point),
+    language!("nl", "Nederlands", Comma),
+    language!("nb", "Norsk bokmål", Comma),
+    language!("pl", "Polski", Comma),
+    language!("sl", "Slovenščina", Comma),
+    language!("sv", "Svenska", Comma),
+    language!("tr", "Türkçe", Comma),
+    language!("el", "Ελληνικά", Comma),
+    language!("uk", "Українська", Comma),
+    language!("ar", "العربية", Point, true),
+    language!("fa", "فارسی", Persian, true),
+    language!("ko", "한국어", Point),
 ];
 
 /// A value to insert into a text.
@@ -85,7 +132,7 @@ impl Translator {
     }
 
     fn format(&self, key: &str, args: Option<&FluentArgs>) -> String {
-        std::iter::once(&self.bundle)
+        let text = std::iter::once(&self.bundle)
             .chain(&self.fallback)
             .find_map(|bundle| {
                 let pattern = bundle.get_message(key)?.value()?;
@@ -96,15 +143,34 @@ impl Translator {
                         .into_owned(),
                 )
             })
-            .unwrap_or_else(|| key.to_owned())
+            .unwrap_or_else(|| key.to_owned());
+        // Many systems guess the direction from the first letter, which is wrong for
+        // texts that begin with a name like RTL-SDR.
+        if self.language.rtl && text.starts_with(|c: char| c.is_ascii_alphabetic()) {
+            format!("\u{200f}{text}")
+        } else {
+            text
+        }
     }
 
     /// Writes a number the way the language does.
     #[must_use]
     pub fn decimal(&self, value: f64, digits: usize) -> String {
-        let text = format!("{value:.digits$}").replace('-', "\u{2212}");
-        if self.language.comma {
-            text.replace('.', ",")
+        self.language.numbers.write(&format!("{value:.digits$}"))
+    }
+
+    /// Writes a number with its unit.
+    #[must_use]
+    pub fn quantity(&self, value: f64, digits: usize, unit: &str) -> String {
+        self.ltr(format!("{} {unit}", self.decimal(value, digits)))
+    }
+
+    /// Keeps technical details in their order within right-to-left text. These marks are
+    /// older than those for isolated text, which Windows' interface ignores.
+    #[must_use]
+    pub fn ltr(&self, text: String) -> String {
+        if self.language.rtl {
+            format!("\u{202a}{text}\u{202c}")
         } else {
             text
         }
@@ -125,6 +191,12 @@ fn bundle(language: &Language) -> FluentBundle<FluentResource> {
     let mut bundle = FluentBundle::new_concurrent(vec![id]);
     // Direction marks around inserted names only matter in right-to-left text.
     bundle.set_use_isolating(language.rtl);
+    if language.numbers == Numbers::Persian {
+        bundle.set_formatter(Some(|value, _| match value {
+            FluentValue::Number(n) => Some(Numbers::Persian.write(&n.as_string())),
+            _ => None,
+        }));
+    }
     // The tests make sure that all files are free of errors.
     let resource = FluentResource::try_new(language.source.into()).unwrap_or_else(|(r, _)| r);
     let _ = bundle.add_resource(resource);
@@ -243,6 +315,8 @@ mod tests {
     fn chooses_a_language() {
         assert_eq!(negotiate(["xx-YY", "de-AT", "en"]).code, "de");
         assert_eq!(negotiate(["de_DE.UTF-8"]).code, "de");
+        assert_eq!(negotiate(["fa-IR"]).code, "fa");
+        assert_eq!(negotiate(["nn-NO"]).code, "nb");
         assert_eq!(negotiate(["tlh"]).code, "en");
         assert_eq!(negotiate([]).code, "en");
     }
@@ -265,6 +339,15 @@ mod tests {
             "Kanal 11D wird durchsucht …"
         );
         assert_eq!(t.decimal(-12.34, 1), "−12,3");
+        let persian = Translator::new(Some("fa"));
+        assert!(persian.tr("receiver-connected").starts_with('\u{200f}'));
+        assert_eq!(persian.decimal(-12.34, 1), "−۱۲٫۳");
+        assert_eq!(persian.quantity(1.5, 1, "dB"), "\u{202a}۱٫۵ dB\u{202c}");
+        assert!(
+            persian
+                .tr_with("scan-found", &[("count", 61.into())])
+                .contains("۶۱")
+        );
         assert_eq!(
             t.raw("scan-channel"),
             Some("Kanal { $channel } wird durchsucht …")
