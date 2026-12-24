@@ -11,6 +11,15 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
 jobs:
+  licences:
+    name: Licences
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: taiki-e/install-action@v2
+        with: { tool: cargo-deny }
+      - run: cargo deny check
   test:
     name: Test (${{ matrix.os }})
     strategy:

@@ -1,0 +1,11 @@
+# For the list of licences that comes with the app: cargo about generate packaging/licences.hbs
+accepted = [
+    "MIT", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "MPL-2.0", "BSD-2-Clause", "BSD-3-Clause",
+    "ISC", "Zlib", "Unicode-3.0", "CC0-1.0", "0BSD", "BSL-1.0", "CDLA-Permissive-2.0", "OpenSSL",
+    "GPL-2.0-or-later",
+]
+targets = [
+    "aarch64-apple-darwin", "x86_64-apple-darwin", "x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc",
+]
+ignore-build-dependencies = true
+ignore-dev-dependencies = true

@@ -5,7 +5,7 @@ on:
   push:
     tags: ["v*"]
     branches: [main]
-    paths: ["packaging/**", ".github/workflows/release.yml"]
+    paths: ["packaging/**", "about.toml", ".github/workflows/release.yml"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -30,6 +30,9 @@ jobs:
       - run: desktop-file-validate packaging/linux/*.desktop
       - run: appstreamcli validate --no-net packaging/linux/*.metainfo.xml
       - run: cargo build --release --locked -p daboxide-linux -p daboxide-cli -p daboxide-usb
+      - uses: taiki-e/install-action@v2
+        with: { tool: cargo-about@0.9.3 }
+      - run: cargo about generate --locked --fail packaging/licences.hbs -o target/licences.html
       - run: packaging/linux/appimage.sh
       - name: Try it on a system without GTK 4
         run: >
@@ -68,6 +71,9 @@ jobs:
           security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain"
           security list-keychains -d user -s "$keychain" login.keychain-db
           rm "$RUNNER_TEMP/certificate.p12"
+      - uses: taiki-e/install-action@v2
+        with: { tool: cargo-about@0.9.3 }
+      - run: cargo about generate --locked --fail packaging/licences.hbs -o target/licences.html
       - run: packaging/macos/bundle.sh --universal
       - run: pipx install dmgbuild==1.6.5
       - run: packaging/macos/dmg.sh
@@ -93,6 +99,9 @@ jobs:
       - run: >
           cargo build --release --locked -p daboxide-windows -p daboxide-starter
           -p daboxide-cli -p daboxide-usb
+      - uses: taiki-e/install-action@v2
+        with: { tool: cargo-about@0.9.3 }
+      - run: cargo about generate --locked --fail packaging/licences.hbs -o target/licences.html
       - run: if (-not (Test-Path "${env:ProgramFiles(x86)}\NSIS")) { choco install nsis -y --no-progress }
       - name: Package
         run: |

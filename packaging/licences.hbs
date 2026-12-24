@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>DABoxide – open source licences</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 15px/1.5 system-ui, sans-serif; max-width: 48rem; margin: 2rem auto; padding: 0 1rem; }
+  summary { cursor: pointer; padding: .4rem 0; }
+  pre { white-space: pre-wrap; font-size: 12px; }
+  a { color: #cc5200; }
+</style>
+<h1>Open source licences</h1>
+<p>DABoxide is free software under the Mozilla Public License 2.0. The program that talks to the USB
+stick, daboxide-usb, is under the GNU General Public License, version 2 or later. The source code of
+both is at <a href="https://github.com/carp3/DABoxide">github.com/carp3/DABoxide</a>.</p>
+<p>They are built with the work of many others:</p>
+{{#each licenses}}
+<details>
+  <summary>{{#each used_by}}{{crate.name}} {{crate.version}}{{#unless @last}}, {{/unless}}{{/each}} – {{name}}</summary>
+  <pre>{{text}}</pre>
+</details>
+{{/each}}
+<h2>Not written in Rust</h2>
+<p><a href="https://libusb.info">libusb</a> is part of daboxide-usb, under the GNU Lesser General Public
+License 2.1 or later. <a href="https://github.com/steve-m/librtlsdr">librtlsdr</a> is the origin of the
+stick's driver, under the GNU General Public License 2 or later.</p>
+<p>The Windows version includes Microsoft's Windows App Runtime, under Microsoft's own licence terms.
+The Linux version includes GTK, libadwaita and the libraries that they need. Their licences are in
+the folder <code>usr/share/doc</code> of the AppImage.</p>
+</html>
