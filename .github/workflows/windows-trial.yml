@@ -1,0 +1,44 @@
+name: Windows trial
+on:
+  push:
+    paths: ["apps/windows/**", ".github/workflows/windows-trial.yml"]
+permissions:
+  contents: write
+jobs:
+  trial:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+      - name: Build
+        shell: bash
+        run: |
+          mkdir -p out
+          set -o pipefail
+          cargo build --release -p daboxide-windows -p daboxide-usb 2>&1 | tee out/build.txt
+      - name: Run and take a screenshot
+        if: always()
+        shell: pwsh
+        run: |
+          $dir = "target/release"
+          Copy-Item packaging/icons/DABoxide.ico $dir
+          Get-ChildItem $dir | Select-Object Name, Length | Format-Table -AutoSize | Out-String -Width 200 | Set-Content out/files.txt
+          & "$dir/daboxide-usb.exe" list *>&1 | Set-Content out/usb-list.txt
+          & "$dir/daboxide-usb.exe" stream | Out-Null; "stream exit $LASTEXITCODE" | Add-Content out/usb-list.txt
+          $p = Start-Process "$dir/DABoxide.exe" -WorkingDirectory $dir -PassThru
+          Start-Sleep 12
+          "exited: $($p.HasExited) code: $($p.ExitCode) title: $((Get-Process -Id $p.Id -ErrorAction SilentlyContinue).MainWindowTitle)" | Set-Content out/run.txt
+          if (Test-Path "$dir/error.txt") { Get-Content "$dir/error.txt" | Add-Content out/run.txt }
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $bmp.Save("$pwd/out/screen.png")
+      - name: Publish results
+        if: always()
+        shell: bash
+        run: |
+          cd out && git init -q -b ci-output && git add -A
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "Windows trial for $GITHUB_SHA"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/$GITHUB_REPOSITORY" ci-output

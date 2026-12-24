@@ -1,0 +1,17 @@
+[package]
+name = "daboxide-usb"
+description = "Reads samples from RTL-SDR sticks for DABoxide"
+license = "GPL-2.0-or-later"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+librtlsdr-rs = { path = "vendor/librtlsdr-rs" }
+rusb = { version = "0.9", features = ["vendored"] }
+libc = "0.2"
+
+[lints]
+workspace = true

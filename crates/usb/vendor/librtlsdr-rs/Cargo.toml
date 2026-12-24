@@ -1,0 +1,21 @@
+[package]
+name = "librtlsdr-rs"
+version = "0.3.0"
+description = "Pure-Rust port of librtlsdr (copy with DABoxide patches, see PATCHES.md)"
+edition = "2024"
+license = "GPL-2.0-or-later"
+repository = "https://github.com/jasonherald/librtlsdr-rs"
+publish = false
+
+[features]
+default = []
+tokio = []
+smol = []
+
+[dependencies]
+rusb = "0.9"
+thiserror = "2"
+tracing = "0.1"
+
+[lints.rust]
+unused = "allow"

@@ -1,0 +1,22 @@
+[package]
+name = "daboxide-windows"
+description = "DABoxide for Windows"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "DABoxide"
+path = "src/main.rs"
+
+[target.'cfg(windows)'.dependencies]
+windows-reactor = "0.101"
+
+[target.'cfg(windows)'.build-dependencies]
+windows-reactor-setup = "0.101"
+
+[lints]
+workspace = true

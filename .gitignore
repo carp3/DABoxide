@@ -1,0 +1,7 @@
+/target
+/dist
+.DS_Store
+# Recordings of real broadcasts are copyrighted and must never be committed.
+*.iq
+*.loas
+*.wav

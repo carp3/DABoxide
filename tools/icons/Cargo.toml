@@ -1,0 +1,16 @@
+[package]
+name = "daboxide-icons"
+description = "Renders every DABoxide icon from the SVG masters"
+publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+resvg = { version = "0.45", default-features = false }
+ico = "0.4"
+icns = { version = "0.3", default-features = false, features = ["pngio"] }
+
+[lints]
+workspace = true
