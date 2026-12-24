@@ -1,0 +1,20 @@
+@define-color accent_bg_color #cc5200;
+@define-color accent_fg_color #ffffff;
+@define-color accent_color #b34700;
+
+.tile { color: white; font-weight: 700; border-radius: 8px; }
+.tile.small { font-size: 13px; }
+.tile.large { font-size: 88px; border-radius: 14px; }
+
+.play { min-width: 60px; min-height: 60px; padding: 0; -gtk-icon-size: 24px; }
+.heart-on { color: @accent_color; }
+.nowplaying { min-width: 32px; min-height: 32px; -gtk-icon-size: 18px; }
+
+.statusline { padding: 6px 14px; font-size: 0.85em; }
+.dot { min-width: 8px; min-height: 8px; border-radius: 4px; background: alpha(currentColor, 0.3); }
+.dot.on { background: #0d7f74; }
+
+levelbar.reception block { min-height: 14px; border-radius: 7px; }
+levelbar.reception.good block.filled { background-color: #0d7f74; }
+levelbar.reception.fair block.filled { background-color: #c88800; }
+levelbar.reception.poor block.filled { background-color: #c01c28; }

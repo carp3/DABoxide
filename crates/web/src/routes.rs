@@ -79,9 +79,9 @@ const TEXTS: &[&str] = &[
     "volume",
     "web-disconnected",
     "web-password",
-    "web-play-here",
+    "web-elsewhere",
+    "web-on-computer",
     "web-sign-in",
-    "web-stop-here",
     "web-wrong-password",
     "welcome-text",
     "welcome-title",
@@ -278,35 +278,41 @@ async fn events(State(app): State<App>) -> Sse<impl Stream<Item = Result<Event, 
     Sse::new(events.flatten()).keep_alive(KeepAlive::default())
 }
 
-/// What the page may ask for. Settings are deliberately not included.
+/// What the page may ask for. Settings are deliberately not included. The volume belongs
+/// to each browser.
 #[derive(Deserialize)]
 #[serde(rename_all = "kebab-case")]
 enum Request {
     Play(Option<u32>),
+    /// This listener has had enough. The radio stops when it was the last one.
+    Leave(String),
     Stop,
     Next,
     Previous,
     Favourite(u32, bool),
-    Volume(u8),
-    Mute(bool),
     Scan,
     CancelScan,
     Retry,
 }
 
 async fn command(State(app): State<App>, Json(request): Json<Request>) -> Reply {
-    app.engine()?.send(match request {
+    let command = match request {
         Request::Play(station) => Command::Play(station),
+        Request::Leave(name) => {
+            if !app.sound.leave(&name) {
+                return Ok(Json(json!({})).into_response());
+            }
+            Command::Stop
+        }
         Request::Stop => Command::Stop,
         Request::Next => Command::Next,
         Request::Previous => Command::Previous,
         Request::Favourite(id, on) => Command::Favourite(id, on),
-        Request::Volume(v) => Command::Volume(v),
-        Request::Mute(on) => Command::Mute(on),
         Request::Scan => Command::Scan,
         Request::CancelScan => Command::CancelScan,
         Request::Retry => Command::Retry,
-    });
+    };
+    app.engine()?.send_from_browser(command);
     Ok(Json(json!({})).into_response())
 }
 
@@ -330,12 +336,18 @@ async fn logo(State(app): State<App>, Path((station, id)): Path<(u32, String)>) 
     picture(app.engine()?.state().logos.get(&station), &id)
 }
 
-async fn listen(State(app): State<App>) -> Reply {
-    let (recent, receiver) = app.sound.join(&app.engine()?);
-    let live = stream::unfold(receiver, |mut receiver| async move {
+#[derive(Deserialize)]
+struct Who {
+    #[serde(default)]
+    name: String,
+}
+
+async fn listen(State(app): State<App>, Query(who): Query<Who>) -> Reply {
+    let (recent, listener) = app.sound.join(&app.engine()?, who.name);
+    let live = stream::unfold(listener, |mut listener| async move {
         // A listener who is too slow loses the connection, and reconnects.
-        let data = receiver.recv().await.ok()?;
-        Some((data, receiver))
+        let data = listener.sound.recv().await.ok()?;
+        Some((data, listener))
     });
     let sound = stream::iter(recent)
         .chain(live)

@@ -92,7 +92,7 @@ pub struct Player {
     pub name: String,
     pub title: String,
     pub subtitle: String,
-    /// Playing or trying to, so the main button stops.
+    /// Playing on this computer or trying to, so the main button stops.
     pub on: bool,
     pub favourite: bool,
     /// Label and value pairs.
@@ -108,7 +108,9 @@ pub fn player(state: &State, texts: &Translator) -> Player {
         };
     };
     let explain = |key: &str| (texts.tr(key), texts.tr(&format!("{key}-text")));
-    let (title, subtitle) = if state.is_on() && state.problem == Some(Problem::AudioOutput) {
+    let (title, subtitle) = if state.is_on() && state.in_browser {
+        explain("in-browser")
+    } else if state.is_on() && state.problem == Some(Problem::AudioOutput) {
         explain("problem-audio-output")
     } else {
         match (state.phase, &state.title) {
@@ -124,7 +126,7 @@ pub fn player(state: &State, texts: &Translator) -> Player {
         name: station.name.clone(),
         title,
         subtitle,
-        on: state.is_on(),
+        on: state.is_here(),
         favourite: state.is_favourite(station.id),
         details: vec![
             (texts.tr("channel"), station.channel.clone()),
@@ -308,12 +310,12 @@ pub fn tray_menu(state: &State, texts: &Translator, window_visible: bool) -> Vec
     let mut menu = vec![TrayItem::Window(texts.tr(window)), TrayItem::Separator];
     if let Some(station) = state.current() {
         let mut playing = station.name.clone();
-        if let (true, Some(title)) = (state.is_on(), &state.title) {
+        if let (true, Some(title)) = (state.is_here(), &state.title) {
             playing = format!("{playing} · {title}");
         }
         menu.push(TrayItem::Text(shorten(&playing)));
         menu.push(TrayItem::Send {
-            label: texts.tr(if state.is_on() { "stop" } else { "play" }),
+            label: texts.tr(if state.is_here() { "stop" } else { "play" }),
             command: Command::Toggle,
             checked: false,
         });
@@ -328,7 +330,7 @@ pub fn tray_menu(state: &State, texts: &Translator, window_visible: bool) -> Vec
     menu.extend(favourites.map(|s| TrayItem::Send {
         label: s.name.clone(),
         command: Command::Play(Some(s.id)),
-        checked: state.is_on() && state.station == Some(s.id),
+        checked: state.is_here() && state.station == Some(s.id),
     }));
     if menu.len() > before {
         menu.push(TrayItem::Separator);
@@ -360,7 +362,7 @@ fn shorten(text: &str) -> String {
 /// Text for the tray icon and similar places: what is playing.
 #[must_use]
 pub fn summary(state: &State) -> String {
-    match state.current().filter(|_| state.is_on()) {
+    match state.current().filter(|_| state.is_here()) {
         Some(station) => format!("DABoxide · {}", station.name),
         None => "DABoxide".into(),
     }
@@ -524,6 +526,13 @@ mod tests {
         s.title = Some("Band III Blues".into());
         s.artist = Some("The Carriers".into());
         assert_eq!(player(&s, &english()).subtitle, "The Carriers");
+        // Pressing play brings the sound back from a browser.
+        s.in_browser = true;
+        let shown = player(&s, &english());
+        assert_eq!(
+            (shown.title.as_str(), shown.on),
+            ("Playing in a web browser", false)
+        );
     }
 
     #[test]

@@ -14,7 +14,9 @@ use crate::store::{Saved, Store};
 use daboxide_dab::{AudioFrame, Decoder, Event, ImageKind, channels};
 use std::collections::VecDeque;
 use std::path::PathBuf;
-use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender, channel, sync_channel};
+use std::sync::mpsc::{
+    Receiver, RecvTimeoutError, Sender, SyncSender, TrySendError, channel, sync_channel,
+};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -23,6 +25,9 @@ use std::time::{Duration, Instant};
 const HISTORY: usize = 250;
 /// How long the receiver stays on after stopping, so that starting again is quick.
 const LINGER: Duration = Duration::from_secs(8);
+/// How long the radio goes on for browsers after the last one stopped listening. Phones
+/// may need a moment to come back after changing networks.
+const DESERTED: Duration = Duration::from_secs(10);
 /// Without intact audio for this long, playback counts as having no signal.
 const PATIENCE: Duration = Duration::from_secs(4);
 /// Reception this many dB below the best seen makes a new gain search worthwhile.
@@ -51,6 +56,14 @@ pub enum Command {
     Retry,
 }
 
+/// Where a command comes from. The radio plays in one place only: the computer's
+/// speakers or web browsers, depending on where someone last asked for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Origin {
+    Computer,
+    Browser,
+}
+
 /// How to run the engine.
 #[derive(Debug, Clone)]
 pub struct Options {
@@ -76,13 +89,13 @@ impl Default for Options {
 }
 
 enum Message {
-    Command(Command),
+    Command(Command, Origin),
     Source(u64, SourceEvent),
     Devices(Vec<Device>),
     Quit,
 }
 
-type Listener = Box<dyn Fn() + Send + Sync>;
+type Listener = Arc<dyn Fn() + Send + Sync>;
 
 #[derive(Default)]
 struct Shared {
@@ -130,7 +143,15 @@ impl Engine {
     }
 
     pub fn send(&self, command: Command) {
-        let _ = self.inner.sender.send(Message::Command(command));
+        let message = Message::Command(command, Origin::Computer);
+        let _ = self.inner.sender.send(message);
+    }
+
+    /// Like [`Engine::send`], but whatever this plays is heard in web browsers, and no
+    /// longer from the computer's speakers.
+    pub fn send_from_browser(&self, command: Command) {
+        let message = Message::Command(command, Origin::Browser);
+        let _ = self.inner.sender.send(message);
     }
 
     /// The current state. Cheap, so call it whenever something needs drawing.
@@ -139,13 +160,17 @@ impl Engine {
         lock(&self.inner.shared.state).clone()
     }
 
-    /// Calls `listener` from the radio's thread after every change.
+    /// Calls `listener` now, and from the radio's thread after every change.
     pub fn on_change(&self, listener: impl Fn() + Send + Sync + 'static) {
-        lock(&self.inner.shared.listeners).push(Box::new(listener));
+        let listener: Listener = Arc::new(listener);
+        lock(&self.inner.shared.listeners).push(listener.clone());
+        // Something may have changed since the caller last looked.
+        listener();
     }
 
-    /// Receives a copy of the sound as interleaved stereo at 48 kHz, regardless of
-    /// volume. A listener that falls behind misses some of it.
+    /// Receives the sound as interleaved stereo at 48 kHz, regardless of volume, while it
+    /// is meant for browsers. The connection ends when the computer's speakers take over.
+    /// Empty blocks mean nothing. A listener that falls behind misses some of the sound.
     #[must_use]
     pub fn listen(&self) -> Receiver<Arc<[f32]>> {
         let (sender, receiver) = sync_channel(64);
@@ -217,6 +242,8 @@ struct Radio {
     snr: f32,
     history: VecDeque<bool>,
     heard: Instant,
+    /// Since when nobody has been listening in a browser.
+    deserted: Option<Instant>,
     changed: bool,
     published: Instant,
 }
@@ -231,7 +258,7 @@ impl Radio {
             logos: Arc::new(store.load_logos()),
             volume: saved.volume,
             muted: saved.muted,
-            speakers: options.sound,
+            in_browser: !options.sound,
             preferences: saved.preferences.clone(),
             ..State::default()
         };
@@ -265,6 +292,7 @@ impl Radio {
             snr: 0.0,
             history: VecDeque::new(),
             heard: Instant::now(),
+            deserted: None,
             changed: true,
             published: Instant::now(),
         }
@@ -274,7 +302,7 @@ impl Radio {
         self.watch();
         loop {
             match messages.recv_timeout(Duration::from_millis(200)) {
-                Ok(Message::Command(command)) => self.command(command),
+                Ok(Message::Command(command, origin)) => self.command(command, origin),
                 Ok(Message::Source(generation, event)) => {
                     if let SourceEvent::Samples(_) = event {
                         self.backlog_done(generation);
@@ -308,8 +336,11 @@ impl Radio {
             self.output.close();
             self.watch();
         }
+        if self.state.is_on() && self.state.in_browser {
+            self.look_for_listeners();
+        }
         if self.state.is_on() {
-            let working = self.output.keep_open();
+            let working = self.state.in_browser || self.output.keep_open();
             if !working && self.state.problem.is_none() {
                 self.problem(Some(Problem::AudioOutput));
             } else if working && self.state.problem == Some(Problem::AudioOutput) {
@@ -362,11 +393,59 @@ impl Radio {
         }
     }
 
-    fn command(&mut self, command: Command) {
+    /// Stops the radio some time after the last browser went away.
+    fn look_for_listeners(&mut self) {
+        let mut taps = lock(&self.shared.taps);
+        if self.heard.elapsed() > Duration::from_secs(1) {
+            // Without sound, this is how to notice that a listener has left.
+            let nothing: Arc<[f32]> = Arc::new([]);
+            taps.retain(|tap| !gone(tap, &nothing));
+        }
+        let empty = taps.is_empty();
+        drop(taps);
+        if !empty {
+            self.deserted = None;
+        } else if self.deserted.get_or_insert_with(Instant::now).elapsed() > DESERTED {
+            self.stop();
+        }
+    }
+
+    /// Moves the sound to where the listener is.
+    fn move_sound(&mut self, origin: Origin) {
+        let in_browser = origin == Origin::Browser || !self.options.sound;
+        if self.state.in_browser == in_browser {
+            return;
+        }
+        self.state.in_browser = in_browser;
+        self.deserted = None;
+        self.changed = true;
+        if in_browser {
+            self.output.close();
+            if self.state.problem == Some(Problem::AudioOutput) {
+                self.problem(None);
+            }
+        } else {
+            // This ends the connections of all browsers.
+            lock(&self.shared.taps).clear();
+        }
+    }
+
+    fn command(&mut self, command: Command, origin: Origin) {
+        // A browser's sound does not count as playing on this computer, and vice versa.
+        let elsewhere = match origin {
+            Origin::Computer => self.state.in_browser && self.options.sound,
+            Origin::Browser => !self.state.in_browser,
+        };
+        if matches!(
+            command,
+            Command::Play(_) | Command::Toggle | Command::Next | Command::Previous
+        ) {
+            self.move_sound(origin);
+        }
         match command {
             Command::Play(station) => self.play(station.or(self.state.station)),
             Command::Stop => self.stop(),
-            Command::Toggle if self.state.is_on() => self.stop(),
+            Command::Toggle if self.state.is_on() && !elsewhere => self.stop(),
             Command::Toggle => self.play(self.state.station),
             Command::Next => self.step(1),
             Command::Previous => self.step(-1),
@@ -451,9 +530,17 @@ impl Radio {
         let Some(info) = station.and_then(|id| self.state.find(id)).cloned() else {
             return;
         };
+        // Already playing: at most, the sound moves to another place.
+        if self.state.station == Some(info.id)
+            && matches!(self.state.phase, Phase::Playing | Phase::Connecting)
+            && self.state.problem.is_none()
+        {
+            return;
+        }
         self.scan = None;
         self.state.scan = None;
         self.idle = None;
+        self.deserted = None;
         self.problem(None);
         self.state.station = Some(info.id);
         self.state.phase = Phase::Connecting;
@@ -481,6 +568,8 @@ impl Radio {
         self.state.phase = Phase::Stopped;
         self.problem(None);
         self.state.signal = Default::default();
+        self.state.in_browser = !self.options.sound;
+        self.deserted = None;
         self.clear_programme();
         self.decoder.select(None);
         self.output.clear();
@@ -792,6 +881,9 @@ impl Radio {
             None => 0.0,
         };
         self.search_gain(snr);
+        if !self.state.is_on() && self.scan.is_none() {
+            return;
+        }
 
         let shown = &mut self.state.signal;
         shown.snr = self.snr;
@@ -885,15 +977,12 @@ impl Radio {
         }
         let mut samples = self.audio.decode(frame);
         self.leveller.process(&mut samples);
-        self.output.push(&samples);
-        let samples: Arc<[f32]> = samples.into();
-        lock(&self.shared.taps).retain(|tap| {
-            use std::sync::mpsc::TrySendError;
-            !matches!(
-                tap.try_send(samples.clone()),
-                Err(TrySendError::Disconnected(_))
-            )
-        });
+        if self.state.in_browser {
+            let samples: Arc<[f32]> = samples.into();
+            lock(&self.shared.taps).retain(|tap| !gone(tap, &samples));
+        } else {
+            self.output.push(&samples);
+        }
         self.update_phase();
     }
 
@@ -904,7 +993,7 @@ impl Radio {
             .is_some_and(|p| p != Problem::AudioOutput);
         let phase = if broken || self.heard.elapsed() > PATIENCE {
             Phase::NoSignal
-        } else if !self.history.is_empty() && self.output.is_running() {
+        } else if !self.history.is_empty() && (self.state.in_browser || self.output.is_running()) {
             Phase::Playing
         } else {
             Phase::Connecting
@@ -914,6 +1003,14 @@ impl Radio {
             self.changed = true;
         }
     }
+}
+
+/// Passes sound on to a listener. Returns true if it has left.
+fn gone(tap: &SyncSender<Arc<[f32]>>, samples: &Arc<[f32]>) -> bool {
+    matches!(
+        tap.try_send(samples.clone()),
+        Err(TrySendError::Disconnected(_))
+    )
 }
 
 fn mime(kind: ImageKind) -> &'static str {

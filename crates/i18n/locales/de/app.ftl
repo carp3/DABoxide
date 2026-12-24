@@ -22,6 +22,8 @@ bitrate = Bitrate
 format = Format
 connecting = Verbindung wird hergestellt …
 no-signal = Kein Empfang
+in-browser = Läuft in einem Webbrowser
+in-browser-text = Drücke auf Wiedergabe, um stattdessen hier zu hören.
 no-station = Wähle einen Sender aus
 station-artwork = Von { $station } gesendetes Bild
 
@@ -98,8 +100,8 @@ web-open-warning = Ohne Passwort kann jeder in deinem Netzwerk das Radio steuern
 # Web page
 web-sign-in = Anmelden
 web-wrong-password = Das Passwort stimmt nicht.
-web-play-here = In diesem Browser abspielen
-web-stop-here = In diesem Browser stoppen
+web-on-computer = Läuft auf dem Computer. Drücke auf Wiedergabe, um stattdessen hier zu hören.
+web-elsewhere = Läuft in einem anderen Browser. Drücke auf Wiedergabe, um mitzuhören.
 web-disconnected = Verbindung zu DABoxide verloren. Neuer Versuch …
 
 # About
@@ -112,6 +114,7 @@ about-report = Problem melden
 about-licences = Open-Source-Lizenzen
 
 # Menus and tray
+menu-main = Hauptmenü
 menu-about = Über DABoxide
 menu-settings = Einstellungen …
 menu-show = DABoxide einblenden
@@ -142,6 +145,8 @@ problem-receiver-busy-text = Schließe andere Radioprogramme und versuche es ern
 problem-permission = Der Radio-Stick braucht eine Berechtigung
 problem-permission-text = Linux erlaubt dir noch nicht, diesen Stick zu verwenden. DABoxide kann das einmalig einrichten. Ziehe den Stick danach ab und schließe ihn wieder an.
 problem-permission-action = Zugriff erlauben
+problem-permission-failed = Der Zugriff konnte nicht eingerichtet werden
+problem-permission-failed-text = Gib stattdessen diese Befehle in einem Terminal ein und schließe den Stick dann neu an.
 problem-driver-missing = Der Radio-Stick braucht einen Treiber
 problem-driver-missing-text = Windows braucht den kostenlosen WinUSB-Treiber, um diesen Stick als Radio zu verwenden. Das Einrichten dauert etwa zwei Minuten.
 problem-driver-missing-action = Anleitung zeigen

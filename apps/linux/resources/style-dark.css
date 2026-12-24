@@ -1,0 +1,6 @@
+@define-color accent_color #ff9a57;
+
+.dot.on { background: #2dd4bf; }
+levelbar.reception.good block.filled { background-color: #2dd4bf; }
+levelbar.reception.fair block.filled { background-color: #f8c234; }
+levelbar.reception.poor block.filled { background-color: #ff7b63; }

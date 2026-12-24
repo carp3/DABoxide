@@ -15,6 +15,10 @@ struct Setup {
 
 impl Setup {
     fn new(name: &str) -> Self {
+        Self::with_sound(name, false)
+    }
+
+    fn with_sound(name: &str, sound: bool) -> Self {
         let dir = std::env::temp_dir().join(format!("daboxide-web-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let engine = Engine::start(Options {
@@ -22,7 +26,7 @@ impl Setup {
                 data: dir.join("data"),
                 helper: dir.join("missing"),
             },
-            sound: false,
+            sound,
             files: Some(dir.clone()),
             fast: true,
         });
@@ -223,4 +227,50 @@ fn follows_the_settings() {
         setup.engine.state().web == WebStatus::Off
     });
     assert!(TcpStream::connect(("127.0.0.1", busy)).is_err());
+}
+
+/// The radio must never be heard in two places at once.
+#[test]
+fn plays_in_one_place_only() {
+    let setup = Setup::with_sound("place", true);
+    // The computer that runs this test shall stay quiet.
+    setup.engine.send(Command::Volume(0));
+    std::fs::write(setup.dir.join("7B.iq"), Multiplex::demo().samples(4.0)).unwrap();
+    let (_server, port) = setup.server("");
+    setup.engine.send(Command::Scan);
+    let state = || setup.engine.state();
+    wait("stations", || state().stations.len() == 3);
+    let listen = |name: &str| {
+        let mut stream = open(port, &format!("GET /api/listen.aac?name={name}"), "", "");
+        let mut data = vec![0; 12_000];
+        stream.read_exact(&mut data).unwrap();
+        stream
+    };
+    let ask = |body: &str| assert_eq!(ask(port, "POST /api/command", JSON, body).0, 200);
+
+    setup.engine.send(Command::Play(Some(0x1001)));
+    wait("the speakers", || state().is_here());
+
+    // A browser takes the sound away from the speakers.
+    ask(r#"{"play":4097}"#);
+    wait("the browser", || state().in_browser && state().is_on());
+    let mut first = listen("first");
+    assert!(!state().is_here());
+
+    // Play in the app brings it back, and ends the connection to the browser.
+    setup.engine.send(Command::Toggle);
+    wait("the speakers again", || state().is_here());
+    let mut rest = Vec::new();
+    first.read_to_end(&mut rest).unwrap();
+
+    // Browsers may listen together. The radio stops with the last one.
+    ask(r#"{"play":4097}"#);
+    wait("the browser again", || state().in_browser);
+    let (first, second) = (listen("first"), listen("second"));
+    ask(r#"{"leave":"first"}"#);
+    drop(first);
+    assert!(state().is_on());
+    drop(second);
+    wait("the radio to stop by itself", || !state().is_on());
+    assert!(!state().in_browser);
 }

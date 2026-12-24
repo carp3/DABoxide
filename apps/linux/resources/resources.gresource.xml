@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gresources>
+  <gresource prefix="/io/github/carp3/DABoxide">
+    <file>style.css</file>
+    <file>style-dark.css</file>
+    <file preprocess="xml-stripblanks">icons/scalable/actions/daboxide-heart-symbolic.svg</file>
+    <file preprocess="xml-stripblanks">icons/scalable/actions/daboxide-heart-filled-symbolic.svg</file>
+    <file preprocess="xml-stripblanks">icons/scalable/actions/daboxide-antenna-symbolic.svg</file>
+    <file preprocess="xml-stripblanks">icons/scalable/actions/daboxide-radio-symbolic.svg</file>
+    <file preprocess="xml-stripblanks">icons/scalable/actions/daboxide-stick-symbolic.svg</file>
+  </gresource>
+</gresources>

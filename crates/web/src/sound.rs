@@ -25,6 +25,21 @@ struct Shared {
     sender: broadcast::Sender<Bytes>,
     recent: VecDeque<Bytes>,
     running: bool,
+    /// Everyone who listens, each with a name chosen by their browser.
+    listeners: Vec<String>,
+}
+
+/// Someone who listens, until dropped.
+pub struct Listener {
+    broadcast: Broadcast,
+    name: String,
+    pub sound: broadcast::Receiver<Bytes>,
+}
+
+impl Drop for Listener {
+    fn drop(&mut self) {
+        self.broadcast.leave(&self.name);
+    }
 }
 
 impl Broadcast {
@@ -33,6 +48,7 @@ impl Broadcast {
             sender: broadcast::channel(256).0,
             recent: VecDeque::new(),
             running: false,
+            listeners: Vec::new(),
         })))
     }
 
@@ -40,8 +56,18 @@ impl Broadcast {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Returns recent sound, and a receiver for everything after it.
-    pub fn join(&self, engine: &Engine) -> (Vec<Bytes>, broadcast::Receiver<Bytes>) {
+    /// Ends the listener's connection as far as counting goes. Returns true if nobody
+    /// else is listening.
+    pub fn leave(&self, name: &str) -> bool {
+        let mut shared = self.lock();
+        if let Some(at) = shared.listeners.iter().position(|l| l == name) {
+            shared.listeners.swap_remove(at);
+        }
+        shared.listeners.is_empty()
+    }
+
+    /// Returns recent sound, and everything after it.
+    pub fn join(&self, engine: &Engine, name: String) -> (Vec<Bytes>, Listener) {
         let mut shared = self.lock();
         let receiver = shared.sender.subscribe();
         if !shared.running {
@@ -53,7 +79,13 @@ impl Broadcast {
                 .spawn(move || broadcast.run(&engine));
             shared.running = started.is_ok();
         }
-        (shared.recent.iter().cloned().collect(), receiver)
+        shared.listeners.push(name.clone());
+        let listener = Listener {
+            broadcast: self.clone(),
+            name,
+            sound: receiver,
+        };
+        (shared.recent.iter().cloned().collect(), listener)
     }
 
     fn run(&self, engine: &dyn Fn() -> Option<Engine>) {
@@ -70,6 +102,7 @@ impl Broadcast {
         let mut heard = Instant::now();
         loop {
             let samples = match sound.recv_timeout(Duration::from_millis(40)) {
+                Ok(samples) if samples.is_empty() => continue,
                 Ok(samples) => {
                     heard = Instant::now();
                     samples
@@ -104,6 +137,9 @@ impl Broadcast {
                 }
             }
         }
-        self.lock().running = false;
+        let mut shared = self.lock();
+        shared.running = false;
+        // Ends all connections.
+        shared.sender = broadcast::channel(256).0;
     }
 }

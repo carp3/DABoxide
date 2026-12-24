@@ -59,9 +59,6 @@ enum Action {
         /// Host name under which a proxy makes the page available
         #[arg(long, value_name = "NAME")]
         host_name: Option<String>,
-        /// Also play the sound on this computer
-        #[arg(long)]
-        speakers: bool,
     },
     /// List connected radio sticks
     Devices,
@@ -83,9 +80,8 @@ fn main() -> ExitCode {
     if let Some(data) = arguments.data {
         options.paths.data = data;
     }
-    if let Action::Serve { speakers, .. } = arguments.action {
-        options.sound = speakers;
-    }
+    // The web server plays in browsers only, and needs no sound device.
+    options.sound = !matches!(arguments.action, Action::Serve { .. });
     let radio = Radio::new(options, arguments.language.as_deref());
     let result = match arguments.action {
         Action::Scan => radio.scan(),
@@ -96,7 +92,6 @@ fn main() -> ExitCode {
             bind,
             password,
             host_name,
-            ..
         } => radio.serve(port, bind, password, host_name),
         Action::Devices => radio.devices(),
     };

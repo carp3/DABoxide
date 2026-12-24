@@ -22,6 +22,8 @@ bitrate = Bitrate
 format = Format
 connecting = Connecting…
 no-signal = No signal
+in-browser = Playing in a web browser
+in-browser-text = Press play to listen here instead.
 no-station = Choose a station to listen
 station-artwork = Picture sent by { $station }
 
@@ -98,8 +100,8 @@ web-open-warning = Without a password, everyone on your network can control the 
 # Web page
 web-sign-in = Sign in
 web-wrong-password = That password is not right.
-web-play-here = Play in this browser
-web-stop-here = Stop in this browser
+web-on-computer = Playing on the computer. Press play to listen here instead.
+web-elsewhere = Playing in another browser. Press play to join in.
 web-disconnected = Lost the connection to DABoxide. Trying again…
 
 # About
@@ -112,6 +114,7 @@ about-report = Report a problem
 about-licences = Open source licences
 
 # Menus and tray
+menu-main = Main menu
 menu-about = About DABoxide
 menu-settings = Settings…
 menu-show = Show DABoxide
@@ -142,6 +145,8 @@ problem-receiver-busy-text = Close other radio programs, then try again.
 problem-permission = The radio stick needs permission
 problem-permission-text = Linux does not let you use this stick yet. DABoxide can set that up once. Afterwards, unplug the stick and connect it again.
 problem-permission-action = Allow access
+problem-permission-failed = Access could not be set up
+problem-permission-failed-text = Enter these commands in a terminal instead, then connect the stick again.
 problem-driver-missing = The radio stick needs a driver
 problem-driver-missing-text = Windows needs the free WinUSB driver to use this stick as a radio. Setting it up takes about two minutes.
 problem-driver-missing-action = Show me how

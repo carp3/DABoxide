@@ -79,7 +79,7 @@ impl App {
         let texts = self.texts();
         self.main().update(&state, &texts);
         if let Some(menu) = &*self.menu.borrow() {
-            menus::update_main_menu(menu, state.is_on(), &texts);
+            menus::update_main_menu(menu, state.is_here(), &texts);
         }
         self.tray.set_tooltip(self.mtm, &ui::summary(&state));
         self.media.update(&state);

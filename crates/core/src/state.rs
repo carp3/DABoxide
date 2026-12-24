@@ -200,8 +200,8 @@ pub struct State {
     pub muted: bool,
     pub scan: Option<ScanProgress>,
     pub receiver: Receiver,
-    /// Sound is played on this computer.
-    pub speakers: bool,
+    /// The radio plays in web browsers, not on this computer's speakers.
+    pub in_browser: bool,
     #[serde(skip)]
     pub web: WebStatus,
     #[serde(skip)]
@@ -231,16 +231,19 @@ pub struct Tile {
     pub colour: [u8; 3],
 }
 
-const TILES: [[u8; 3]; 8] = [
-    [0xB4, 0x53, 0x09],
-    [0x0F, 0x76, 0x6E],
-    [0x1D, 0x4E, 0xD8],
-    [0x9D, 0x17, 0x4D],
-    [0x4D, 0x7C, 0x0F],
-    [0x6D, 0x28, 0xD9],
-    [0x0E, 0x74, 0x90],
-    [0xB9, 0x1C, 0x1C],
-];
+impl Tile {
+    /// All background colours.
+    pub const COLOURS: [[u8; 3]; 8] = [
+        [0xB4, 0x53, 0x09],
+        [0x0F, 0x76, 0x6E],
+        [0x1D, 0x4E, 0xD8],
+        [0x9D, 0x17, 0x4D],
+        [0x4D, 0x7C, 0x0F],
+        [0x6D, 0x28, 0xD9],
+        [0x0E, 0x74, 0x90],
+        [0xB9, 0x1C, 0x1C],
+    ];
+}
 
 impl StationInfo {
     #[must_use]
@@ -267,7 +270,7 @@ impl StationInfo {
         let mix = self.id.wrapping_mul(0x9E37_79B1) >> 29;
         Tile {
             initials: initials.to_uppercase(),
-            colour: TILES[mix as usize],
+            colour: Tile::COLOURS[mix as usize],
         }
     }
 
@@ -314,6 +317,12 @@ impl State {
             self.phase,
             Phase::Connecting | Phase::Playing | Phase::NoSignal
         )
+    }
+
+    /// True while the radio is, or is trying to be, playing on this computer's speakers.
+    #[must_use]
+    pub fn is_here(&self) -> bool {
+        self.is_on() && !self.in_browser
     }
 
     /// The slideshow image, or else the station's logo.

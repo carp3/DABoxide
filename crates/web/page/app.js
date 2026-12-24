@@ -4,7 +4,7 @@ const $ = (id) => document.getElementById(id);
 const audio = $('audio');
 let texts = {}, language = 'en';
 let radio = null, stations = [];
-let listening = false, dragging = 0, passwordNeeded = false;
+let listening = false, passwordNeeded = false;
 
 function tr(key, values = {}) {
   return (texts[key] ?? key).replace(/\{ \$(\w+) \}/g, (_, name) => values[name] ?? '');
@@ -165,7 +165,7 @@ function drawArtwork(station) {
 function draw() {
   if (!radio) return;
   const station = stations.find((s) => s.id === radio.station);
-  const on = ['connecting', 'playing', 'no-signal'].includes(radio.phase);
+  const on = isOn(radio);
 
   const news = notice();
   $('notice').hidden = !news;
@@ -188,21 +188,19 @@ function draw() {
   $('title').textContent = radio.title ?? (radio.text || status);
   $('artist').textContent = radio.title ? radio.artist ?? '' : '';
 
-  $('toggle').firstElementChild.firstElementChild.setAttribute('href', on ? '#i-stop' : '#i-play');
-  label($('toggle'), tr(on ? 'stop' : 'play'));
+  $('toggle').firstElementChild.firstElementChild.setAttribute('href', listening ? '#i-stop' : '#i-play');
+  label($('toggle'), tr(listening ? 'stop' : 'play'));
   for (const id of ['toggle', 'previous', 'next', 'favourite']) $(id).disabled = !station;
   const favourite = radio.favourites.includes(radio.station);
   pressed($('favourite'), favourite);
   label($('favourite'), tr(favourite ? 'favourite-remove' : 'favourite-add'));
 
-  const local = listening || !radio.speakers;
-  const muted = local ? audio.muted : radio.muted;
-  pressed($('mute'), muted);
-  label($('mute'), tr(muted ? 'unmute' : 'mute'));
-  if (Date.now() > dragging) $('volume').value = local ? Math.round(audio.volume * 100) : radio.volume;
-  $('here').hidden = !radio.speakers || !station;
-  $('here').lastElementChild.textContent = tr(listening ? 'web-stop-here' : 'web-play-here');
-  pressed($('here'), listening);
+  pressed($('mute'), audio.muted);
+  label($('mute'), tr(audio.muted ? 'unmute' : 'mute'));
+  $('volume').value = Math.round(audio.volume * 100);
+  const elsewhere = on && !listening;
+  $('elsewhere').hidden = !elsewhere;
+  $('elsewhere').textContent = elsewhere ? tr(radio.in_browser ? 'web-elsewhere' : 'web-on-computer') : '';
 
   const details = station ? [
     ['channel', station.channel],
@@ -225,7 +223,7 @@ function draw() {
 
   $('scan').hidden = !stations.length || Boolean(radio.scan);
   $('scan').textContent = tr('scan-again');
-  document.title = on && station ? `${station.name} · DABoxide` : 'DABoxide';
+  document.title = listening && station ? `${station.name} · DABoxide` : 'DABoxide';
   mediaSession(station, on);
 }
 
@@ -243,11 +241,15 @@ function mediaSession(station, on) {
 
 // --- Controls ---
 
+// Tells this browser from others who listen at the same time.
+const me = Array.from(crypto.getRandomValues(new Uint32Array(2)), (n) => n.toString(36)).join('');
+const isOn = (state) => ['connecting', 'playing', 'no-signal'].includes(state?.phase);
+
 function listen(on) {
   listening = on;
   if (on) {
-    audio.src = `/api/listen.aac?${Date.now()}`;
-    audio.play().catch(() => listen(false));
+    audio.src = `/api/listen.aac?name=${me}&${Date.now()}`;
+    audio.play().catch((error) => { if (error.name !== 'AbortError') listen(false); });
   } else {
     audio.pause();
     audio.removeAttribute('src');
@@ -256,44 +258,31 @@ function listen(on) {
   draw();
 }
 
-function play(station) {
-  send({ play: station });
-  // Without speakers, this browser is the only place to hear anything.
-  if (!radio.speakers && !listening) listen(true);
+// The radio plays in one place. Playing something here brings the sound to this browser.
+function tune(command) {
+  send(command);
+  if (!listening) listen(true);
 }
+
+const play = (station) => tune({ play: station });
 
 function stop() {
-  send('stop');
-  if (!radio.speakers) listen(false);
+  send({ leave: me });
+  listen(false);
 }
 
-const isOn = () => ['connecting', 'playing', 'no-signal'].includes(radio.phase);
-$('toggle').onclick = () => (isOn() ? stop() : play(radio.station));
-$('next').onclick = () => { send('next'); if (!radio.speakers && !listening) listen(true); };
-$('previous').onclick = () => { send('previous'); if (!radio.speakers && !listening) listen(true); };
+$('toggle').onclick = () => (listening ? stop() : play(radio.station));
+$('next').onclick = () => tune('next');
+$('previous').onclick = () => tune('previous');
 $('favourite').onclick = () => send({ favourite: [radio.station, !radio.favourites.includes(radio.station)] });
-$('here').onclick = () => {
-  if (!listening && !isOn()) send({ play: radio.station });
-  listen(!listening);
-};
 $('scan').onclick = () => send('scan');
 $('search').oninput = drawStations;
-$('mute').onclick = () => {
-  if (listening || !radio.speakers) { audio.muted = !audio.muted; draw(); }
-  else send({ mute: !radio.muted });
-};
-let volumeTimer;
+$('mute').onclick = () => { audio.muted = !audio.muted; draw(); };
 $('volume').oninput = ({ target }) => {
-  dragging = Date.now() + 800;
-  if (listening || !radio.speakers) {
-    audio.volume = target.value / 100;
-    audio.muted = false;
-    save('volume', target.value);
-    draw();
-    return;
-  }
-  clearTimeout(volumeTimer);
-  volumeTimer = setTimeout(() => send({ volume: Number(target.value) }), 40);
+  audio.volume = target.value / 100;
+  audio.muted = false;
+  save('volume', target.value);
+  draw();
 };
 audio.volume = Number(saved('volume') || 100) / 100;
 
@@ -307,7 +296,7 @@ for (const event of ['ended', 'error']) {
   });
 }
 if ('mediaSession' in navigator) {
-  const actions = { play: () => play(radio.station), pause: stop, stop, nexttrack: () => send('next'), previoustrack: () => send('previous') };
+  const actions = { play: () => play(radio.station), pause: stop, stop, nexttrack: () => tune('next'), previoustrack: () => tune('previous') };
   for (const [name, action] of Object.entries(actions)) {
     try { navigator.mediaSession.setActionHandler(name, action); } catch { /* Not supported here. */ }
   }
@@ -323,7 +312,11 @@ function connect() {
     drawStations();
   });
   events.addEventListener('state', ({ data }) => {
+    const before = radio;
     radio = JSON.parse(data);
+    // The computer's speakers took over, or the radio was stopped elsewhere.
+    const here = (state) => state?.in_browser && isOn(state);
+    if (listening && here(before) && !here(radio)) listen(false);
     $('radio').hidden = false;
     $('sign-in').hidden = true;
     $('offline').hidden = true;

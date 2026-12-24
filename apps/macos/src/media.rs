@@ -55,7 +55,7 @@ impl Media {
         let key = format!(
             "{} {} {:?} {:?} {picture_id:?}",
             station.id,
-            state.is_on(),
+            state.is_here(),
             state.title,
             state.artist
         );
@@ -85,7 +85,7 @@ impl Media {
             info.insert(MPMediaItemPropertyArtwork, &*artwork(image));
             let center = MPNowPlayingInfoCenter::defaultCenter();
             center.setNowPlayingInfo(Some(&info));
-            center.setPlaybackState(if state.is_on() {
+            center.setPlaybackState(if state.is_here() {
                 MPNowPlayingPlaybackState::Playing
             } else {
                 MPNowPlayingPlaybackState::Stopped
