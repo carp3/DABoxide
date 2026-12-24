@@ -35,9 +35,5 @@ xcrun actool packaging/macos/Assets.xcassets --compile "$app/Contents/Resources"
   --platform macosx --minimum-deployment-target 12.0 --accent-color AccentColor \
   --output-partial-info-plist target/assets.plist > /dev/null
 
-# The hardened runtime is needed for notarisation.
-for item in "$app/Contents/MacOS/daboxide-usb" "$app"; do
-  codesign --force --options runtime --sign "${SIGN_IDENTITY:--}" \
-    ${SIGN_IDENTITY:+--timestamp} "$item"
-done
+packaging/macos/sign.sh
 echo "$app"

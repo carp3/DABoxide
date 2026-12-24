@@ -51,7 +51,7 @@ jobs:
             needed=false
           fi
           printf 'needed=%s\nreuse=%s\n' "$needed" "$reuse" | tee -a "$GITHUB_OUTPUT"
-      - uses: taiki-e/install-action@v2
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with: { tool: cargo-about@0.9.3 }
       - run: mkdir -p target && cargo about generate --locked --fail packaging/licences.hbs -o target/licences.html
       - uses: actions/upload-artifact@v7
@@ -69,7 +69,7 @@ jobs:
           sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev
           libgtk-4-dev libadwaita-1-dev librsvg2-common adwaita-icon-theme patchelf
           squashfs-tools appstream desktop-file-utils
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: desktop-file-validate packaging/linux/*.desktop
       - run: appstreamcli validate --no-net packaging/linux/*.metainfo.xml
       - run: cargo build --release --locked -p daboxide-linux -p daboxide-cli -p daboxide-usb
@@ -90,19 +90,23 @@ jobs:
     runs-on: macos-15-intel
     timeout-minutes: 45
     env:
-      # Without these secrets, the app is not signed and macOS warns when it is first opened.
-      CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
-      CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
-      SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
-      APPLE_ID: ${{ secrets.APPLE_ID }}
-      APPLE_TEAM: ${{ secrets.APPLE_TEAM }}
-      APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+      # Without the secrets, the app is not signed and macOS warns when it is first opened.
+      # Only the two steps that need them get them, after the app is compiled.
+      SIGNED: ${{ secrets.MACOS_CERTIFICATE != '' }}
     steps:
       - uses: actions/checkout@v7
       - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
-      - uses: Swatinem/rust-cache@v2
-      - name: Prepare signing
-        if: env.CERTIFICATE != ''
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: actions/download-artifact@v8
+        with: { name: licences, path: target }
+      - run: packaging/macos/bundle.sh --universal
+      - run: pipx install dmgbuild==1.6.5 --pip-args="ds_store==1.3.4 mac_alias==2.2.4"
+      - name: Sign
+        if: env.SIGNED == 'true'
+        env:
+          CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
         run: |
           password=$(uuidgen)
           keychain=$RUNNER_TEMP/signing.keychain-db
@@ -117,13 +121,15 @@ jobs:
           rm "$RUNNER_TEMP/certificate.p12"
           security find-identity -v -p codesigning "$keychain" | grep -qF "\"$SIGN_IDENTITY\"" ||
             { echo "::error title=Signing::The certificate does not have the name in MACOS_SIGN_IDENTITY"; exit 1; }
-      - uses: actions/download-artifact@v8
-        with: { name: licences, path: target }
-      - run: packaging/macos/bundle.sh --universal
-      - run: pipx install dmgbuild==1.6.5
+          packaging/macos/sign.sh
       - run: packaging/macos/dmg.sh
       - name: Notarise
-        if: env.CERTIFICATE != '' && env.APPLE_ID != ''
+        if: env.SIGNED == 'true'
+        env:
+          SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM: ${{ secrets.APPLE_TEAM }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
         run: |
           codesign --sign "$SIGN_IDENTITY" --timestamp dist/*.dmg
           account=(--apple-id "$APPLE_ID" --team-id "$APPLE_TEAM" --password "$APPLE_PASSWORD")
@@ -138,7 +144,9 @@ jobs:
           fi
           xcrun stapler staple dist/*.dmg
       - name: Try it
-        run: packaging/macos/try.sh dist/*.dmg ${CERTIFICATE:+signed}
+        run: |
+          [[ $SIGNED == true ]] && signed=signed
+          packaging/macos/try.sh dist/*.dmg ${signed:-}
       - uses: actions/upload-artifact@v7
         with: { name: package-macos, path: dist/*, if-no-files-found: error }
 
@@ -149,7 +157,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: >
           cargo build --release --locked -p daboxide-windows -p daboxide-starter
           -p daboxide-cli -p daboxide-usb
