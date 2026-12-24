@@ -110,12 +110,12 @@ impl Translator {
         }
     }
 
-    /// Every text of this language, for the web page.
-    pub fn all(&self) -> impl Iterator<Item = (&'static str, &'static str)> {
-        self.language.source.lines().filter_map(|line| {
-            let (key, text) = line.split_once(" = ")?;
-            let plain = !key.starts_with([' ', '#']) && !text.starts_with("{ $count ->");
-            plain.then_some((key, text))
+    /// The original text, for the web page to fill in. Plural forms are not supported.
+    #[must_use]
+    pub fn raw(&self, key: &str) -> Option<&'static str> {
+        self.language.source.lines().find_map(|line| {
+            let (name, text) = line.split_once(" = ")?;
+            (name == key).then_some(text)
         })
     }
 }
@@ -229,6 +229,9 @@ mod tests {
             "Kanal 11D wird durchsucht …"
         );
         assert_eq!(t.decimal(-12.34, 1), "−12,3");
-        assert!(t.all().any(|(key, text)| key == "stop" && text == "Stopp"));
+        assert_eq!(
+            t.raw("scan-channel"),
+            Some("Kanal { $channel } wird durchsucht …")
+        );
     }
 }

@@ -200,8 +200,82 @@ pub struct State {
     pub muted: bool,
     pub scan: Option<ScanProgress>,
     pub receiver: Receiver,
+    /// Sound is played on this computer.
+    pub speakers: bool,
+    #[serde(skip)]
+    pub web: WebStatus,
     #[serde(skip)]
     pub preferences: Preferences,
+}
+
+/// What the web server is doing.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum WebStatus {
+    #[default]
+    Off,
+    /// Reachable at this address, such as `http://192.168.1.5:8642`.
+    Running(String),
+    /// Another program uses the port.
+    PortBusy(u16),
+    /// The port needs administrator rights.
+    PortReserved(u16),
+    Failed,
+}
+
+/// Stands in for a missing logo.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Tile {
+    /// One or two characters.
+    pub initials: String,
+    /// Background as red, green and blue. White text is readable on it.
+    pub colour: [u8; 3],
+}
+
+const TILES: [[u8; 3]; 8] = [
+    [0xB4, 0x53, 0x09],
+    [0x0F, 0x76, 0x6E],
+    [0x1D, 0x4E, 0xD8],
+    [0x9D, 0x17, 0x4D],
+    [0x4D, 0x7C, 0x0F],
+    [0x6D, 0x28, 0xD9],
+    [0x0E, 0x74, 0x90],
+    [0xB9, 0x1C, 0x1C],
+];
+
+impl StationInfo {
+    #[must_use]
+    pub fn tile(&self) -> Tile {
+        let words: Vec<&str> = self
+            .name
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .collect();
+        let initials: String = match words[..] {
+            [] => "?".into(),
+            // Numbers are more telling than their first digit.
+            [first, ..] if first.starts_with(|c: char| c.is_ascii_digit()) => {
+                let digits = first.chars().take_while(char::is_ascii_digit).count();
+                first[..if digits > 3 { 2 } else { digits }].into()
+            }
+            [only] => only.chars().take(2).collect(),
+            [first, second, ..] => first
+                .chars()
+                .take(1)
+                .chain(second.chars().take(1))
+                .collect(),
+        };
+        let mix = self.id.wrapping_mul(0x9E37_79B1) >> 29;
+        Tile {
+            initials: initials.to_uppercase(),
+            colour: TILES[mix as usize],
+        }
+    }
+
+    /// The channel's frequency in Hz.
+    #[must_use]
+    pub fn frequency(&self) -> Option<u32> {
+        daboxide_dab::channels::by_name(&self.channel).map(|c| c.hz)
+    }
 }
 
 impl State {
@@ -307,5 +381,37 @@ impl Default for WebPreferences {
             network: false,
             password: String::new(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tiles_have_telling_initials() {
+        let initials = |name: &str| {
+            let station = StationInfo {
+                id: 1,
+                name: name.into(),
+                short_name: String::new(),
+                channel: "11D".into(),
+                ensemble: String::new(),
+                codec: Codec::DabPlus,
+                bitrate: 96,
+                genre: None,
+                protection: String::new(),
+            };
+            assert_eq!(station.frequency(), Some(222_064_000));
+            station.tile().initials
+        };
+        assert_eq!(initials("BAYERN 3"), "B3");
+        assert_eq!(initials("egoFM"), "EG");
+        assert_eq!(initials("80s80s"), "80");
+        assert_eq!(initials("106.4 TOP FM"), "106");
+        assert_eq!(initials("8090er OLDIE ANT"), "80");
+        assert_eq!(initials("MKR-Kirchenradio"), "MK");
+        assert_eq!(initials("Ελληνικός"), "ΕΛ");
+        assert_eq!(initials(""), "?");
     }
 }

@@ -3,7 +3,9 @@
 use clap::{Parser, Subcommand};
 use daboxide_core::{Command, Engine, Options, Phase, Problem, State, StationInfo};
 use daboxide_i18n::Translator;
-use std::io::{IsTerminal, Write};
+use daboxide_web::{Config, Server};
+use std::io::{ErrorKind, IsTerminal, Write};
+use std::net::{IpAddr, Ipv4Addr};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -41,8 +43,38 @@ enum Action {
         #[arg(long, value_name = "PERCENT", value_parser = clap::value_parser!(u8).range(0..=100))]
         volume: Option<u8>,
     },
+    /// Run the web server, for listening and control in a browser
+    Serve {
+        /// Port to use [default: the one from the app's settings, or 8642]
+        #[arg(long)]
+        port: Option<u16>,
+        /// Address to listen on: "local", "network" or an IP address
+        /// [default: as in the app's settings, or local]
+        #[arg(long, value_name = "ADDRESS", value_parser = parse_bind)]
+        bind: Option<IpAddr>,
+        /// Password for the page. Better set through DABOXIDE_PASSWORD, because other
+        /// users of this computer can see command lines.
+        #[arg(long, env = "DABOXIDE_PASSWORD", hide_env_values = true)]
+        password: Option<String>,
+        /// Host name under which a proxy makes the page available
+        #[arg(long, value_name = "NAME")]
+        host_name: Option<String>,
+        /// Also play the sound on this computer
+        #[arg(long)]
+        speakers: bool,
+    },
     /// List connected radio sticks
     Devices,
+}
+
+fn parse_bind(text: &str) -> Result<IpAddr, String> {
+    match text {
+        "local" => Ok(Ipv4Addr::LOCALHOST.into()),
+        "network" => Ok(Ipv4Addr::UNSPECIFIED.into()),
+        _ => text
+            .parse()
+            .map_err(|_| "expected local, network or an IP address".into()),
+    }
 }
 
 fn main() -> ExitCode {
@@ -51,11 +83,21 @@ fn main() -> ExitCode {
     if let Some(data) = arguments.data {
         options.paths.data = data;
     }
+    if let Action::Serve { speakers, .. } = arguments.action {
+        options.sound = speakers;
+    }
     let radio = Radio::new(options, arguments.language.as_deref());
     let result = match arguments.action {
         Action::Scan => radio.scan(),
         Action::List { json } => radio.list(json),
         Action::Play { station, volume } => radio.play(station.as_deref(), volume),
+        Action::Serve {
+            port,
+            bind,
+            password,
+            host_name,
+            ..
+        } => radio.serve(port, bind, password, host_name),
         Action::Devices => radio.devices(),
     };
     radio.engine.shutdown();
@@ -215,6 +257,51 @@ impl Radio {
                 Phase::NoSignal => self.texts.tr("no-signal"),
                 _ => self.texts.tr("connecting"),
             });
+        }
+    }
+
+    fn serve(
+        &self,
+        port: Option<u16>,
+        bind: Option<IpAddr>,
+        password: Option<String>,
+        host: Option<String>,
+    ) -> Result<(), String> {
+        let saved = self.engine.state().preferences.web.clone();
+        let mut config = Config {
+            host,
+            ..Config::from(&saved)
+        };
+        config.address.set_port(port.unwrap_or(saved.port));
+        if let Some(ip) = bind {
+            config.address.set_ip(ip);
+        }
+        if let Some(password) = password {
+            config.password = password;
+        }
+        let port = config.address.port();
+        let server = Server::start(&self.engine, &config).map_err(|e| {
+            let with_port = |key| {
+                self.texts
+                    .tr_with(key, &[("port", port.to_string().into())])
+            };
+            match e.kind() {
+                ErrorKind::AddrInUse => with_port("web-port-busy"),
+                ErrorKind::PermissionDenied => with_port("web-port-reserved"),
+                _ => format!("{}\n{e}", self.texts.tr("web-failed")),
+            }
+        })?;
+        println!(
+            "{}",
+            self.texts
+                .tr_with("web-running", &[("address", server.url().into())])
+        );
+        if !config.address.ip().is_loopback() && config.password.is_empty() {
+            println!("{}", self.texts.tr("web-open-warning"));
+        }
+        println!("{}", self.texts.tr("cli-stop-hint"));
+        loop {
+            std::thread::park();
         }
     }
 

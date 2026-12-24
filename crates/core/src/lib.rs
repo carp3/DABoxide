@@ -19,5 +19,5 @@ pub use output::{CHANNELS, RATE};
 pub use paths::Paths;
 pub use state::{
     Appearance, Codec, Image, Phase, Preferences, Problem, Quality, Receiver, ReceiverChoice,
-    ScanProgress, Signal, State, StationInfo, WebPreferences,
+    ScanProgress, Signal, State, StationInfo, Tile, WebPreferences, WebStatus,
 };

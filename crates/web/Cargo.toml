@@ -1,0 +1,27 @@
+[package]
+name = "daboxide-web"
+description = "The DABoxide web server and its page"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
+daboxide-core = { path = "../core" }
+daboxide-i18n = { path = "../i18n" }
+futures-util = { version = "0.3", default-features = false }
+getrandom = "0.4"
+rusty_aac = "2.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+subtle = "2.6"
+tokio = { version = "1", features = ["net", "rt-multi-thread", "sync", "time"] }
+
+[dev-dependencies]
+daboxide-testgen = { path = "../testgen" }
+
+[lints]
+workspace = true

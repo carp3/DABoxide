@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>DABoxide</title>
+<link rel="icon" href="/favicon.ico">
+<link rel="apple-touch-icon" href="/icon.png">
+<link rel="manifest" href="/manifest.json">
+<link rel="stylesheet" href="/style.css">
+<script type="module" src="/app.js"></script>
+</head>
+<body>
+<svg hidden>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.2v13.6a1 1 0 0 0 1.5.86l11-6.8a1 1 0 0 0 0-1.72l-11-6.8A1 1 0 0 0 8 5.2z"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></symbol>
+  <symbol id="i-next" viewBox="0 0 24 24"><path d="M5 6.3v11.4a.8.8 0 0 0 1.25.66L14.5 12.7V18a1 1 0 0 0 2 0V6a1 1 0 0 0-2 0v5.3L6.25 5.64A.8.8 0 0 0 5 6.3z"/></symbol>
+  <symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 20.3 4.6 13a4.9 4.9 0 0 1 0-6.9 4.8 4.8 0 0 1 6.8 0l.6.6.6-.6a4.8 4.8 0 0 1 6.8 0 4.9 4.9 0 0 1 0 6.9z"/></symbol>
+  <symbol id="i-volume" viewBox="0 0 24 24"><path d="M4 9.5v5a.7.7 0 0 0 .7.7h2.9l4.2 3.6a.7.7 0 0 0 1.2-.5V5.7a.7.7 0 0 0-1.2-.5L7.6 8.8H4.7a.7.7 0 0 0-.7.7z"/><path class="wave" d="M16 9a4.2 4.2 0 0 1 0 6M18.4 6.6a7.6 7.6 0 0 1 0 10.8"/><path class="cross" d="m16 9.5 5 5m0-5-5 5"/></symbol>
+  <symbol id="i-headphones" viewBox="0 0 24 24"><path class="wave" d="M4.5 15v-3a7.5 7.5 0 0 1 15 0v3"/><rect x="3.5" y="13.5" width="4.5" height="6.5" rx="1.6"/><rect x="16" y="13.5" width="4.5" height="6.5" rx="1.6"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><path class="wave" d="m20 20-4.5-4.5M17.5 10.75a6.75 6.75 0 1 1-13.5 0 6.75 6.75 0 0 1 13.5 0z"/></symbol>
+</svg>
+
+<header>
+  <img src="/logo.svg" alt="" width="32" height="32">
+  <h1>DABoxide</h1>
+  <p id="signal" hidden><span class="bars" aria-hidden="true"><i></i><i></i><i></i><i></i></span> <span id="signal-text"></span></p>
+</header>
+
+<p id="offline" role="alert" hidden data-text="web-disconnected"></p>
+
+<form id="sign-in" hidden>
+  <label for="password" data-text="web-password"></label>
+  <input id="password" type="password" autocomplete="current-password" required>
+  <p id="wrong" role="alert" hidden data-text="web-wrong-password"></p>
+  <button class="primary" data-text="web-sign-in"></button>
+</form>
+
+<main id="radio" hidden>
+  <section id="player" aria-live="polite">
+    <div id="artwork"></div>
+    <div id="about-station">
+      <h2 id="name" dir="auto"></h2>
+      <p id="title" dir="auto"></p>
+      <p id="artist" dir="auto"></p>
+    </div>
+    <div class="controls">
+      <button id="previous" class="round" data-label="previous-station"><svg class="flip"><use href="#i-next"/></svg></button>
+      <button id="toggle" class="round primary"><svg><use href="#i-play"/></svg></button>
+      <button id="next" class="round" data-label="next-station"><svg><use href="#i-next"/></svg></button>
+      <button id="favourite" class="round heart"><svg><use href="#i-heart"/></svg></button>
+    </div>
+    <div id="volume-row">
+      <button id="mute" class="round small"><svg><use href="#i-volume"/></svg></button>
+      <input id="volume" type="range" min="0" max="100" data-label="volume">
+    </div>
+    <button id="here"><svg><use href="#i-headphones"/></svg><span></span></button>
+    <dl id="details"></dl>
+  </section>
+
+  <section id="notice" role="alert" hidden>
+    <h2></h2>
+    <p></p>
+    <progress max="100" hidden></progress>
+    <button></button>
+  </section>
+
+  <section id="list">
+    <div id="search-row">
+      <svg><use href="#i-search"/></svg>
+      <input id="search" type="search" data-label="search-stations" data-placeholder="search-stations">
+    </div>
+    <div id="groups"></div>
+  </section>
+</main>
+
+<footer>
+  <label><span data-text="language"></span> <select id="language"></select></label>
+  <button id="scan" class="link" hidden></button>
+  <a href="https://github.com/carp3/DABoxide" target="_blank" rel="noopener" data-text="about-source"></a>
+</footer>
+<audio id="audio"></audio>
+</body>
+</html>

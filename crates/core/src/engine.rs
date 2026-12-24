@@ -7,7 +7,7 @@ use crate::paths::Paths;
 use crate::scan::{self, Scan};
 use crate::source::{Backlog, Device, Source, SourceEvent, Watcher};
 use crate::state::{
-    Image, Phase, Preferences, Problem, Quality, ReceiverChoice, ScanProgress, State,
+    Image, Phase, Preferences, Problem, Quality, ReceiverChoice, ScanProgress, State, WebStatus,
 };
 use crate::store::{Saved, Store};
 use daboxide_dab::{AudioFrame, Decoder, Event, ImageKind, channels};
@@ -44,6 +44,8 @@ pub enum Command {
     Scan,
     CancelScan,
     Preferences(Preferences),
+    /// Reported by the web server.
+    WebStatus(WebStatus),
     /// Tries again after a problem.
     Retry,
 }
@@ -227,6 +229,7 @@ impl Radio {
             logos: Arc::new(store.load_logos()),
             volume: saved.volume,
             muted: saved.muted,
+            speakers: options.sound,
             preferences: saved.preferences.clone(),
             ..State::default()
         };
@@ -406,6 +409,10 @@ impl Radio {
                         self.play(self.state.station);
                     }
                 }
+            }
+            Command::WebStatus(status) => {
+                self.state.web = status;
+                self.changed = true;
             }
             Command::Retry => {
                 self.problem(None);
@@ -805,7 +812,8 @@ impl Radio {
         } else {
             0.0
         };
-        self.changed = true;
+        // Meters do not need all ten frames per second.
+        self.changed |= self.published.elapsed() > Duration::from_millis(240);
 
         if let Some(scan) = &mut self.scan {
             scan.adjusting = self.search.is_some();

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["apps/windows", "crates/cli", "crates/core", "crates/dab", "crates/i18n", "crates/testgen", "crates/usb", "tools/icons"]
+members = ["apps/windows", "crates/cli", "crates/core", "crates/dab", "crates/i18n", "crates/testgen", "crates/usb", "crates/web", "tools/icons"]
 exclude = ["crates/usb/vendor"]
 
 [workspace.package]
