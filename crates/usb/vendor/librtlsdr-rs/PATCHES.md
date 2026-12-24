@@ -11,6 +11,6 @@ as it is tuned. Compared against `librtlsdr.c`, DABoxide changes the following:
   tuning, always use the 6 MHz tuner filter, and leave the gain mode register alone.
 * `tuner/fc0013.rs`: always use the 6 MHz tuner filter.
 * `tuner/fc2580.rs`: always use the 1.53 MHz filter, which also suits DAB.
-* `Cargo.toml`: the unused `tokio` and `smol` features and test setup are removed.
+* `Cargo.toml`: the unused `tokio` and `smol` features are removed.
 
 Only the FC0012 has been tested by us on real hardware.

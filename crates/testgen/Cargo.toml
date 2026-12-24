@@ -1,0 +1,16 @@
+[package]
+name = "daboxide-testgen"
+description = "Makes artificial DAB signals with known content, for tests"
+publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+daboxide-dab = { path = "../dab" }
+miniz_oxide = "0.8"
+rustfft = "6"
+
+[lints]
+workspace = true
