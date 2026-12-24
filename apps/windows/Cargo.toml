@@ -13,10 +13,38 @@ name = "DABoxide"
 path = "src/main.rs"
 
 [target.'cfg(windows)'.dependencies]
+daboxide-core = { path = "../../crates/core" }
+daboxide-i18n = { path = "../../crates/i18n" }
+daboxide-radiodns = { path = "../../crates/radiodns" }
+daboxide-ui = { path = "../../crates/ui" }
+daboxide-web = { path = "../../crates/web" }
 windows-reactor = "0.101"
 
-[target.'cfg(windows)'.build-dependencies]
+[target.'cfg(windows)'.dependencies.windows]
+version = "0.62"
+features = [
+    "Foundation",
+    "Foundation_Collections",
+    "Media",
+    "Media_Playback",
+    "Storage_Streams",
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_Imaging",
+    "Win32_Security",
+    "Win32_System_Com",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_System_WinRT",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
+    "Win32_UI_WindowsAndMessaging",
+]
+
+[build-dependencies]
 windows-reactor-setup = "0.101"
+winresource = "0.1"
 
 [lints]
 workspace = true

@@ -10,11 +10,19 @@ authors.workspace = true
 
 [dependencies]
 daboxide-core = { path = "../core" }
+# The resolver needs it, but leaves choosing an implementation to the program.
+critical-section = { version = "1", features = ["std"] }
 hickory-resolver = { version = "0.26", default-features = false, features = ["system-config", "tokio"] }
 roxmltree = "0.21"
 tokio = { version = "1", features = ["rt", "time"] }
-ureq = { version = "3", default-features = false, features = ["rustls", "gzip"] }
 url = "2"
+
+[target.'cfg(not(windows))'.dependencies]
+ureq = { version = "3", default-features = false, features = ["rustls", "gzip"] }
+
+# Windows brings its own encryption and certificates.
+[target.'cfg(windows)'.dependencies]
+ureq = { version = "3", default-features = false, features = ["native-tls-no-default", "gzip"] }
 
 [dev-dependencies]
 serde_json = "1"

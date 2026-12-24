@@ -18,7 +18,15 @@ impl Paths {
     pub fn find() -> Self {
         let beside = std::env::current_exe()
             .ok()
-            .and_then(|p| p.canonicalize().ok())
+            .and_then(|p| {
+                // Links are followed, but on Windows that gives paths that some parts of
+                // the system do not understand.
+                if cfg!(windows) {
+                    Some(p)
+                } else {
+                    p.canonicalize().ok()
+                }
+            })
             .and_then(|p| p.parent().map(Path::to_owned))
             .unwrap_or_default();
         let portable = beside.join(PORTABLE);

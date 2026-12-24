@@ -74,10 +74,15 @@ impl Directory {
         let resolver = runtime
             .block_on(async { TokioResolver::builder_tokio()?.build() })
             .ok()?;
-        let web = ureq::Agent::config_builder()
-            .timeout_global(Some(PATIENCE))
-            .build()
-            .into();
+        let web = ureq::Agent::config_builder().timeout_global(Some(PATIENCE));
+        #[cfg(windows)]
+        let web = web.tls_config(
+            ureq::tls::TlsConfig::builder()
+                .provider(ureq::tls::TlsProvider::NativeTls)
+                .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+                .build(),
+        );
+        let web = web.build().into();
         Some(Self {
             runtime,
             resolver,
