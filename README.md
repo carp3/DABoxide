@@ -54,7 +54,8 @@ tuners are supported: R820T, R820T2, R828D, E4000, FC0012, FC0013 and FC2580. So
 FC0012 has been tested with a real stick. If yours works, or does not,
 [please tell us](https://github.com/carp3/DABoxide/issues).
 
-You can also use a stick on another computer that runs `rtl_tcp`: enter its address in the settings.
+The stick can also be somewhere else in your home:
+[how to use a stick on a Raspberry Pi](docs/raspberry-pi.md) with several computers.
 
 A stick needs an antenna for 174 to 240 MHz. Stand it upright near a window.
 

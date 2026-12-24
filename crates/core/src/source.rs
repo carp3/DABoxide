@@ -3,7 +3,7 @@
 use crate::state::Problem;
 use daboxide_dab::{SAMPLE_RATE, channels};
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::net::{Shutdown, TcpStream, ToSocketAddrs};
+use std::net::{Shutdown, SocketAddr, TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
@@ -15,6 +15,9 @@ use std::time::{Duration, Instant};
 const BYTES_PER_SECOND: usize = 2 * SAMPLE_RATE as usize;
 /// Blocks waiting to be decoded before new ones are dropped, about two seconds.
 const BACKLOG: usize = 128;
+/// How long to wait for a network receiver. After somebody else stopped listening,
+/// `rtl_tcp` needs five seconds before it answers the next one.
+const PATIENCE: Duration = Duration::from_secs(8);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SourceEvent {
@@ -116,15 +119,12 @@ impl Source {
         } else {
             format!("{address}:1234")
         };
-        let resolved = address
-            .to_socket_addrs()?
-            .next()
-            .ok_or(io::ErrorKind::NotFound)?;
-        let mut stream = TcpStream::connect_timeout(&resolved, Duration::from_secs(4))?;
-        stream.set_read_timeout(Some(Duration::from_secs(4)))?;
+        let mut stream = connect(address.to_socket_addrs()?.collect())?;
         stream.set_nodelay(true)?;
+        stream.set_read_timeout(Some(PATIENCE))?;
         let mut head = [0; 12];
         stream.read_exact(&mut head)?;
+        stream.set_read_timeout(Some(Duration::from_secs(4)))?;
         if &head[..4] != b"RTL0" {
             return Err(io::ErrorKind::InvalidData.into());
         }
@@ -295,6 +295,20 @@ impl Drop for Source {
             Control::Files { stop, .. } => stop.store(true, Ordering::Relaxed),
         }
     }
+}
+
+/// A name such as `raspberrypi.local` often stands for several addresses, but `rtl_tcp`
+/// usually answers only on the IPv4 one. So that comes first, then all others.
+fn connect(mut addresses: Vec<SocketAddr>) -> io::Result<TcpStream> {
+    addresses.sort_by_key(|a| !a.is_ipv4());
+    let mut result = Err(io::ErrorKind::NotFound.into());
+    for address in addresses {
+        result = TcpStream::connect_timeout(&address, PATIENCE);
+        if result.is_ok() {
+            break;
+        }
+    }
+    result
 }
 
 fn helper_command(helper: &Path) -> Command {
@@ -468,6 +482,17 @@ impl Drop for Watcher {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_the_address_that_answers() {
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let right = server.local_addr().unwrap();
+        let closed = |ip: &str| SocketAddr::new(ip.parse().unwrap(), 1);
+        let stream = connect(vec![closed("::1"), closed("127.0.0.1"), right]).unwrap();
+        assert_eq!(stream.peer_addr().unwrap(), right);
+        assert!(connect(vec![closed("::1")]).is_err());
+        assert!(connect(Vec::new()).is_err());
+    }
 
     #[test]
     fn understands_the_helper() {

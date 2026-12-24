@@ -11,6 +11,8 @@
   <key>CFBundleLocalizations</key><array>@LANGUAGES@</array>
   <key>CFBundleName</key><string>DABoxide</string>
   <key>CFBundlePackageType</key><string>APPL</string>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>To use a radio stick on another computer in your home, if you choose one in the settings.</string>
   <key>CFBundleShortVersionString</key><string>@VERSION@</string>
   <key>CFBundleVersion</key><string>@VERSION@</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.music</string>
