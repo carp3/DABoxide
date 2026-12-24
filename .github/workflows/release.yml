@@ -138,5 +138,7 @@ jobs:
           (cd dist && sha256sum -- * >SHA256SUMS.txt)
           options=()
           [[ $GITHUB_REF_NAME == *-* ]] && options+=(--prerelease)
-          gh release create "$GITHUB_REF_NAME" dist/* --draft --verify-tag --generate-notes \
+          # The notes are the message of the tag, which the checkout does not bring along.
+          git fetch --force origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
+          gh release create "$GITHUB_REF_NAME" dist/* --draft --verify-tag --notes-from-tag \
             --title "DABoxide ${GITHUB_REF_NAME#v}" "${options[@]}"
