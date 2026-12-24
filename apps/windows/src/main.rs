@@ -4,6 +4,8 @@
 #[cfg(windows)]
 mod app;
 #[cfg(windows)]
+mod identity;
+#[cfg(windows)]
 mod main_view;
 #[cfg(windows)]
 mod media;

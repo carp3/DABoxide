@@ -57,7 +57,6 @@ signal-poor = Poor reception
 signal-poor-text = Stand the antenna upright near a window, away from the computer and other electronics.
 signal-none = No reception
 signal-idle-text = Play a station to see how well it arrives. Then move the antenna and watch the meter.
-signal-details = Technical details
 signal-snr = Signal to noise ratio
 signal-intact = Sound received intact
 signal-level = Input level

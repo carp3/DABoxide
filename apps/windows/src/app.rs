@@ -3,7 +3,7 @@
 use crate::main_view::{self, Main};
 use crate::media::Media;
 use crate::system::{self, Wake};
-use crate::{pictures, style};
+use crate::{identity, pictures, style};
 use daboxide_core::{Command, Engine, Options, Preferences, State, WebStatus};
 use daboxide_i18n::Translator;
 use daboxide_ui::{self as ui, TrayItem};
@@ -152,6 +152,11 @@ impl Application for App {
         // Without it, the app only has the system's colours.
         let _ = style::install(texts.language().rtl);
 
+        identity::introduce(&system::unpack(
+            &data,
+            "icon.png",
+            include_bytes!("../../../packaging/icons/DABoxide-256.png"),
+        ));
         let media = Media::new(&engine).ok();
         let radio = Rc::new(Radio {
             engine: engine.clone(),
@@ -234,6 +239,13 @@ impl Application for App {
                 context.show_window("main");
             }
             Message::Closed if self.state.preferences.quit_on_close => quit(&radio, context),
+            Message::Closed if !self.state.preferences.background_hint_shown => {
+                let texts = radio.texts();
+                let title = texts.tr("background-title");
+                if identity::notify(&title, &texts.tr("background-taskbar")).is_ok() {
+                    radio.change_preferences(|p| p.background_hint_shown = true);
+                }
+            }
             Message::Opened | Message::Closed => {}
             Message::Menu(key) => {
                 let key = key.as_str().unwrap_or_default();
@@ -311,6 +323,7 @@ fn mark(label: &str, on: bool) -> String {
 
 fn quit(radio: &Radio, context: &ApplicationContext<App>) {
     radio.engine.shutdown();
+    identity::leave();
     context.exit();
 }
 
@@ -342,7 +355,6 @@ impl App {
 }
 
 pub fn run() {
-    system::identify();
     if !system::first() {
         return;
     }

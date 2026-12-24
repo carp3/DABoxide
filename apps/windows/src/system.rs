@@ -157,11 +157,6 @@ pub fn light_taskbar() -> bool {
     read.is_ok() && value != 0
 }
 
-/// The name under which Windows groups our windows and knows the app in its media controls.
-pub fn identify() {
-    let _ = unsafe { SetCurrentProcessExplicitAppUserModelID(w!("io.github.carp3.DABoxide")) };
-}
-
 /// Opens a web page, or a file with its usual program.
 pub fn open(address: &str) {
     let address = HSTRING::from(address);

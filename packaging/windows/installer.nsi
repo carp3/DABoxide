@@ -81,9 +81,6 @@ Section
     CreateShortcut "$SMPROGRAMS\DABoxide.lnk" "$INSTDIR\DABoxide.exe"
 
     WriteRegStr HKCU "Software\DABoxide" "Folder" "$INSTDIR"
-    ; The name and icon in Windows' media controls.
-    WriteRegStr HKCU "Software\Classes\AppUserModelId\${ID}" "DisplayName" "DABoxide"
-    WriteRegStr HKCU "Software\Classes\AppUserModelId\${ID}" "IconUri" "$INSTDIR\DABoxide.exe"
 
     WriteRegStr HKCU "${UNINSTALL}" "DisplayName" "DABoxide"
     WriteRegStr HKCU "${UNINSTALL}" "DisplayVersion" "${VERSION}"
@@ -105,6 +102,7 @@ Section Uninstall
     Delete "$SMPROGRAMS\DABoxide.lnk"
     RMDir /r "$INSTDIR"
     DeleteRegKey HKCU "${UNINSTALL}"
+    ; The app does this itself, unless it was stopped by force.
     DeleteRegKey HKCU "Software\Classes\AppUserModelId\${ID}"
     DeleteRegKey HKCU "Software\DABoxide"
 SectionEnd

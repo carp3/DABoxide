@@ -57,7 +57,6 @@ signal-poor = Schlechter Empfang
 signal-poor-text = Stelle die Antenne aufrecht ans Fenster, mit Abstand zum Computer und zu anderen Geräten.
 signal-none = Kein Empfang
 signal-idle-text = Spiele einen Sender ab, um seinen Empfang zu sehen. Bewege dann die Antenne und beobachte die Anzeige.
-signal-details = Technische Details
 signal-snr = Signal-Rausch-Verhältnis
 signal-intact = Fehlerfrei empfangener Ton
 signal-level = Eingangspegel

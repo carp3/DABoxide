@@ -203,6 +203,42 @@ mod tests {
         }
     }
 
+    /// Translators should not have to work on texts that nobody sees.
+    #[test]
+    fn all_texts_are_used() {
+        fn read(folder: &std::path::Path, all: &mut String) {
+            for entry in std::fs::read_dir(folder).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    read(&path, all);
+                } else if let Ok(text) = std::fs::read_to_string(&path) {
+                    all.push_str(&text);
+                }
+            }
+        }
+        let top = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut code = String::new();
+        for folder in [
+            "apps",
+            "crates/cli",
+            "crates/core/src",
+            "crates/ui",
+            "crates/web",
+        ] {
+            read(&top.join(folder), &mut code);
+        }
+        let used = |key: &str| {
+            ['"', '\'']
+                .iter()
+                .any(|q| code.contains(&format!("{q}{key}{q}")))
+        };
+        let unused: Vec<_> = messages(&english())
+            .into_keys()
+            .filter(|key| !used(key) && !key.strip_suffix("-text").is_some_and(used))
+            .collect();
+        assert!(unused.is_empty(), "{unused:?}");
+    }
+
     #[test]
     fn chooses_a_language() {
         assert_eq!(negotiate(["xx-YY", "de-AT", "en"]).code, "de");
