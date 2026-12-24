@@ -14,7 +14,8 @@ impl Application for Tray {
     type Input = ();
     type Message = Message;
 
-    fn create(_: &(), _: &ApplicationContext<Self>) -> Self {
+    fn create(_: &(), context: &ApplicationContext<Self>) -> Self {
+        context.show_window("main");
         Self
     }
 
