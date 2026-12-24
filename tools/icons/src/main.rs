@@ -69,6 +69,28 @@ fn icns(svg: &str, out: &Path) -> Res<()> {
     Ok(())
 }
 
+/// A plain 24-bit bitmap, the only picture that the Windows installer understands.
+fn bmp(svg: &str, width: u32, out: &Path) -> Res<()> {
+    let map = render(svg, width)?;
+    let row = (width as usize * 3).next_multiple_of(4);
+    let size = row * map.height() as usize;
+    let mut data = b"BM".to_vec();
+    for n in [54 + size as u32, 0, 54, 40, width, map.height()] {
+        data.extend(n.to_le_bytes());
+    }
+    data.extend([1, 0, 24, 0]);
+    for n in [0, size as u32, 0, 0, 0, 0] {
+        data.extend(n.to_le_bytes());
+    }
+    for line in rgba(&map).chunks(width as usize * 4).rev() {
+        let start = data.len();
+        data.extend(line.chunks(4).flat_map(|c| [c[2], c[1], c[0]]));
+        data.resize(start + row, 0);
+    }
+    fs::write(out, data)?;
+    Ok(())
+}
+
 fn main() -> Res<()> {
     let icons = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packaging/icons");
     let read = |name: &str| fs::read_to_string(icons.join("src").join(name));
@@ -98,6 +120,13 @@ fn main() -> Res<()> {
         (&dmg, 1280, "dmg@2x.png"),
     ] {
         render(svg, size)?.save_png(icons.join(name))?;
+    }
+    // For the usual scalings of a Windows screen.
+    let (side, header) = (read("setup-side.svg")?, read("setup-header.svg")?);
+    for scale in [100, 125, 150, 200] {
+        let file = |name| icons.join(format!("setup-{name}-{scale}.bmp"));
+        bmp(&side, 164 * scale / 100, &file("side"))?;
+        bmp(&header, 57 * scale / 100, &file("header"))?;
     }
     println!("icons written to {}", icons.display());
     Ok(())

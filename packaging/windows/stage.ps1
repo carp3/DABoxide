@@ -26,3 +26,10 @@ Copy-Item $app "$portable/DABoxide" -Recurse
 $data = New-Item -ItemType Directory "$portable/DABoxide/DABoxide-data"
 Set-Content "$data/README.txt" 'DABoxide keeps your stations and settings here.'
 '{0:n0} MB, {1} files' -f ((Get-ChildItem $app -Recurse -File | Measure-Object Length -Sum).Sum / 1MB), (Get-ChildItem $app -Recurse -File).Count
+
+# What the uninstaller removes. It must not touch anything else in its folder.
+$root = $app.FullName.Length + 1
+$files = Get-ChildItem $app -Recurse -File | ForEach-Object { 'Delete "$INSTDIR\' + $_.FullName.Substring($root) + '"' }
+$folders = Get-ChildItem $app -Recurse -Directory | Sort-Object { $_.FullName.Length } -Descending |
+    ForEach-Object { 'RMDir "$INSTDIR\' + $_.FullName.Substring($root) + '"' }
+Set-Content "$stage/files.nsh" (@($files) + @($folders))

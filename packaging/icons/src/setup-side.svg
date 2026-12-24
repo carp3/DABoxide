@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 164 314">
+  <rect width="164" height="314" fill="#f6f1eb"/>
+  <g transform="translate(82 157) scale(.135)">
+  <clipPath id="c"><circle r="174"/></clipPath>
+  <g id="hexagon" fill="#3a3e40">
+    <path d="M0-388 319-194V-54H217V-141L0-276-217-141V-54H-319V-194Z"/>
+    <path d="M0 388-319 194V54H-217V141L0 276 217 141V54H319V194Z"/>
+  </g>
+  <path id="line" fill="#cc5200" d="M-319-21H319V21H-319Z"/>
+  <circle id="signal" r="174" fill="#cc5200"/>
+  <path id="wave" clip-path="url(#c)" fill="none" stroke="#ffffff" stroke-width="36" stroke-linejoin="round" d="M-190 37H-90L-30-91 34 103 80-8H190"/>
+</g>
+</svg>

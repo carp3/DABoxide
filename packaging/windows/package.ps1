@@ -4,7 +4,7 @@ $ErrorActionPreference = 'Stop'
 Set-Location "$PSScriptRoot/../.."
 $makensis = (Get-Command makensis -ErrorAction SilentlyContinue).Source
 if (-not $makensis) { $makensis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe" }
-& $makensis /V2 "/DVERSION=$Version" packaging/windows/installer.nsi
+& $makensis /V2 /WX /INPUTCHARSET UTF8 "/DVERSION=$Version" packaging/windows/installer.nsi
 if ($LASTEXITCODE) { exit 1 }
 $zip = "dist/DABoxide-$Version-windows-x64-portable.zip"
 Remove-Item $zip -ErrorAction SilentlyContinue

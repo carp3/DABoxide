@@ -519,7 +519,7 @@ checksum = "a31eee39dddec8330830986fcd7625edb5a24ec90ea038215273bbc3adb08ac6"
 
 [[package]]
 name = "daboxide-cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "clap",
  "daboxide-core",
@@ -531,7 +531,7 @@ dependencies = [
 
 [[package]]
 name = "daboxide-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "cpal",
  "daboxide-dab",
@@ -546,7 +546,7 @@ dependencies = [
 
 [[package]]
 name = "daboxide-dab"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "miniz_oxide 0.8.9",
  "rustfft",
@@ -554,7 +554,7 @@ dependencies = [
 
 [[package]]
 name = "daboxide-i18n"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "fluent-bundle",
  "fluent-syntax",
@@ -564,7 +564,7 @@ dependencies = [
 
 [[package]]
 name = "daboxide-icons"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "icns",
  "ico",
@@ -573,7 +573,7 @@ dependencies = [
 
 [[package]]
 name = "daboxide-linux"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "daboxide-core",
  "daboxide-i18n",
@@ -588,7 +588,7 @@ dependencies = [
 
 [[package]]
 name = "daboxide-macos"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "block2",
  "daboxide-core",
@@ -606,7 +606,7 @@ dependencies = [
 
 [[package]]
 name = "daboxide-radiodns"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "critical-section",
  "daboxide-core",
@@ -620,14 +620,14 @@ dependencies = [
 
 [[package]]
 name = "daboxide-starter"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "winresource",
 ]
 
 [[package]]
 name = "daboxide-testgen"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "daboxide-dab",
  "miniz_oxide 0.8.9",
@@ -636,7 +636,7 @@ dependencies = [
 
 [[package]]
 name = "daboxide-ui"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "daboxide-core",
  "daboxide-i18n",
@@ -644,7 +644,7 @@ dependencies = [
 
 [[package]]
 name = "daboxide-usb"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "libc",
  "librtlsdr-rs",
@@ -655,7 +655,7 @@ dependencies = [
 
 [[package]]
 name = "daboxide-web"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "axum",
  "daboxide-core",
@@ -672,7 +672,7 @@ dependencies = [
 
 [[package]]
 name = "daboxide-windows"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "daboxide-core",
  "daboxide-i18n",

@@ -23,8 +23,23 @@ function Try-App($program, $log) {
 $work = New-Item -ItemType Directory (Join-Path ([IO.Path]::GetTempPath()) "daboxide-try")
 
 $setup = "dist/DABoxide-$Version-windows-x64-setup.exe"
-Start-Process $setup /S -Wait
 $folder = "$env:LOCALAPPDATA\Programs\DABoxide"
+# Opened by hand, it has to wait for an answer before it does anything.
+function Try-Waiting($text) {
+    $before = (Get-ChildItem $folder -Recurse -File -ErrorAction SilentlyContinue | Measure-Object).Count
+    $running = (Get-Process DABoxide -ErrorAction SilentlyContinue | Measure-Object).Count
+    $process = Start-Process $setup -PassThru
+    Start-Sleep 8
+    $after = (Get-ChildItem $folder -Recurse -File -ErrorAction SilentlyContinue | Measure-Object).Count
+    if ($process.HasExited -or $before -ne $after) { Fail "the installer does not ask first ($text)" }
+    if ((Get-Process DABoxide -ErrorAction SilentlyContinue | Measure-Object).Count -ne $running) {
+        Fail "the installer closes the app without asking ($text)"
+    }
+    $process | Stop-Process -Force
+}
+Try-Waiting 'nothing installed'
+
+Start-Process $setup /S -Wait
 $menu = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\DABoxide.lnk"
 if (-not (Test-Path $menu)) { Fail 'the start menu has no entry' }
 $app = Try-App "$folder\DABoxide.exe" "$work\installed.txt"
@@ -34,14 +49,21 @@ if ($LASTEXITCODE) { Fail 'the command line version does not start' }
 & "$folder\daboxide-usb.exe" list
 if ($LASTEXITCODE) { Fail 'the program for the stick does not start' }
 
-# An update replaces the running app.
+Try-Waiting 'installed and running'
+
+# An update replaces the running app. Files of other programs stay.
+Set-Content "$folder\other.txt" 'not from DABoxide'
 Start-Process $setup /S -Wait
 if (Get-Process -Id $app.Id -ErrorAction SilentlyContinue) { Fail 'the installer does not close the app' }
 $null = Try-App "$folder\DABoxide.exe" "$work\updated.txt"
 # The uninstaller goes on in a copy of itself.
 Start-Process "$folder\uninstall.exe" /S -Wait
-for ($i = 0; $i -lt 40 -and (Test-Path $folder); $i++) { Start-Sleep -Milliseconds 500 }
-if ((Test-Path $folder) -or (Test-Path $menu)) { Fail 'the uninstaller leaves something behind' }
+for ($i = 0; $i -lt 40 -and (Test-Path "$folder\uninstall.exe"); $i++) { Start-Sleep -Milliseconds 500 }
+Start-Sleep 1
+$left = (Get-ChildItem $folder -ErrorAction SilentlyContinue).Name -join ' '
+if ($left -ne 'other.txt') { Fail "the uninstaller should leave only other.txt, but there is: $left" }
+if (Test-Path $menu) { Fail 'the uninstaller leaves the entry in the start menu' }
+Remove-Item $folder -Recurse
 
 Expand-Archive "dist/DABoxide-$Version-windows-x64-portable.zip" $work
 $top = Get-ChildItem $work -Exclude *.txt
