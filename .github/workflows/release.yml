@@ -15,9 +15,22 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
 jobs:
+  licences:
+    name: Licences
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: taiki-e/install-action@v2
+        with: { tool: cargo-about@0.9.3 }
+      - run: cargo about generate --locked --fail packaging/licences.hbs -o target/licences.html
+      - uses: actions/upload-artifact@v7
+        with: { name: licences, path: target/licences.html, if-no-files-found: error }
+
   linux:
     name: Linux
     # The oldest system with a new enough libadwaita.
+    needs: licences
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -30,19 +43,19 @@ jobs:
       - run: desktop-file-validate packaging/linux/*.desktop
       - run: appstreamcli validate --no-net packaging/linux/*.metainfo.xml
       - run: cargo build --release --locked -p daboxide-linux -p daboxide-cli -p daboxide-usb
-      - uses: taiki-e/install-action@v2
-        with: { tool: cargo-about@0.9.3 }
-      - run: cargo about generate --locked --fail packaging/licences.hbs -o target/licences.html
+      - uses: actions/download-artifact@v8
+        with: { name: licences, path: target }
       - run: packaging/linux/appimage.sh
       - name: Try it on a system without GTK 4
         run: >
           docker run --rm -v "$PWD/dist:/dist:ro" -v "$PWD/packaging/linux:/test:ro"
           fedora:43 /test/try.sh
       - uses: actions/upload-artifact@v7
-        with: { name: linux, path: dist/*, if-no-files-found: error }
+        with: { name: package-linux, path: dist/*, if-no-files-found: error }
 
   macos:
     name: macOS
+    needs: licences
     runs-on: macos-15-intel
     timeout-minutes: 45
     env:
@@ -71,9 +84,8 @@ jobs:
           security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain"
           security list-keychains -d user -s "$keychain" login.keychain-db
           rm "$RUNNER_TEMP/certificate.p12"
-      - uses: taiki-e/install-action@v2
-        with: { tool: cargo-about@0.9.3 }
-      - run: cargo about generate --locked --fail packaging/licences.hbs -o target/licences.html
+      - uses: actions/download-artifact@v8
+        with: { name: licences, path: target }
       - run: packaging/macos/bundle.sh --universal
       - run: pipx install dmgbuild==1.6.5
       - run: packaging/macos/dmg.sh
@@ -87,10 +99,11 @@ jobs:
       - name: Try it
         run: packaging/macos/try.sh dist/*.dmg
       - uses: actions/upload-artifact@v7
-        with: { name: macos, path: dist/*, if-no-files-found: error }
+        with: { name: package-macos, path: dist/*, if-no-files-found: error }
 
   windows:
     name: Windows
+    needs: licences
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -99,9 +112,8 @@ jobs:
       - run: >
           cargo build --release --locked -p daboxide-windows -p daboxide-starter
           -p daboxide-cli -p daboxide-usb
-      - uses: taiki-e/install-action@v2
-        with: { tool: cargo-about@0.9.3 }
-      - run: cargo about generate --locked --fail packaging/licences.hbs -o target/licences.html
+      - uses: actions/download-artifact@v8
+        with: { name: licences, path: target }
       - run: if (-not (Test-Path "${env:ProgramFiles(x86)}\NSIS")) { choco install nsis -y --no-progress }
       - name: Package
         run: |
@@ -112,7 +124,7 @@ jobs:
       - name: Try it
         run: packaging/windows/try.ps1 $env:VERSION
       - uses: actions/upload-artifact@v7
-        with: { name: windows, path: dist/*, if-no-files-found: error }
+        with: { name: package-windows, path: dist/*, if-no-files-found: error }
 
   release:
     name: Draft release
@@ -124,7 +136,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
-        with: { path: dist, merge-multiple: true }
+        with: { pattern: package-*, path: dist, merge-multiple: true }
       - name: Create the draft
         env:
           GH_TOKEN: ${{ github.token }}
